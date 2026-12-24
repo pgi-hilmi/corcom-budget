@@ -30,7 +30,6 @@ import {
   buildMonthlySourceMatrix,
   formatRupiah,
   formatRupiahCompact,
-  getSelectableKeysForSourceMonth,
   getSelectableKeysForSourceRow,
   getSelectableKeysForSpRow,
   makeMatrixCellKey,
@@ -279,13 +278,16 @@ export function MonthlyView({
         totalActual += cell.actualAmount;
       }
     }
+    const totalApproved = filteredSourceGroups.reduce((s, g) => s + g.approvedAmount, 0);
     return {
       byMonth,
       totalSp,
       totalActual,
       totalSpare: totalSp - totalActual,
+      totalApproved,
+      totalApprovalRemaining: totalApproved - totalSp,
     };
-  }, [activeRowsForFooter, visibleMonths]);
+  }, [activeRowsForFooter, visibleMonths, filteredSourceGroups]);
 
   // Selection summary across all selected spId::monthKey leaf cells (deduplicated)
   const selectionSummary = useMemo(
@@ -440,7 +442,7 @@ export function MonthlyView({
         onPointerEnter={(e) => handleCellPointerEnter(selectableKeys, e)}
         data-selectable-cell={canSelect ? 'true' : undefined}
         data-selected={selState !== 'none' ? selState : undefined}
-        title={`${isSourceSubtotal ? 'Total Budget Source' : 'Nominal SP'}\nSP: ${formatRupiah(spAmount)}\nAktual SP: ${formatRupiah(actualAmount)}\nSisa SP: ${formatRupiah(spareSp)}${
+        title={`${isSourceSubtotal ? 'Total Budget Approval' : 'Nominal SP'}\nSP: ${formatRupiah(spAmount)}\nAktual SP: ${formatRupiah(actualAmount)}\nSisa SP: ${formatRupiah(spareSp)}${
           canSelect ? '\nKlik atau tahan & geser untuk hitung total pilihan' : ''
         }`}
         className={`relative py-2 ${isRowTotal ? 'px-3.5 border-l border-[#CBD5E1]' : 'px-2.5 border-r border-[#E2E8F0]'} align-top tabular-nums whitespace-nowrap select-none transition-colors ${bgClass} ${ringClass} ${
@@ -585,6 +587,17 @@ export function MonthlyView({
           selectableKeys: rowSelectableKeys,
           isRowTotal: true,
         })}
+
+        {/* Rightmost Budget Approval Column */}
+        <td className="py-2.5 px-3 border-l border-[#E2E8F0] bg-[#F8FAFC]/50 text-right align-middle text-xs text-[#94A3B8] whitespace-nowrap">
+          {indented ? (
+            '—'
+          ) : (
+            <span className="font-medium text-[#475569] truncate inline-block max-w-[140px]" title={row.sourceName}>
+              {row.sourceName || '—'}
+            </span>
+          )}
+        </td>
       </tr>
     );
   };
@@ -600,11 +613,11 @@ export function MonthlyView({
         <div className="px-4 sm:px-5 py-3.5 border-b border-[#DCE3EC] bg-gradient-to-r from-[#F8FAFC] to-white flex flex-col xl:flex-row xl:items-center justify-between gap-3">
           <div className="min-w-0">
             <h2 className="text-base sm:text-lg font-extrabold text-[#0F172A] tracking-tight">
-              Monitoring Bulanan {groupMode === 'SOURCE' ? 'per Budget Source & SP' : 'per SP'} · FY
+              SP Monitoring {groupMode === 'SOURCE' ? 'per Budget Approval & SP' : 'per SP'} · FY
               {summary.fiscalYear}
             </h2>
             <p className="text-xs sm:text-sm text-[#475569] mt-0.5">
-              Klik atau tahan &amp; geser pada sel nominal untuk hitung cepat{' '}
+              Klik atau tahan &amp; geser pada sel nominal SP untuk hitung cepat{' '}
               <span className="font-bold text-[#1D4ED8]">Total SP</span>,{' '}
               <span className="font-bold text-[#6D28D9]">Aktual SP</span>, dan{' '}
               <span className="font-bold text-[#0F766E]">Remain (Sisa)</span> lintas bulan/quarter.
@@ -612,11 +625,11 @@ export function MonthlyView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {/* Group Mode Toggle: Per Budget Source | Per SP */}
+            {/* Group Mode Toggle: Per Budget Approval | Per SP */}
             <div
               className="inline-flex items-center p-1 bg-[#EEF2FF] rounded-xl"
               role="group"
-              aria-label="Mode tampilan monitoring bulanan"
+              aria-label="Mode tampilan SP Monitoring"
             >
               <button
                 type="button"
@@ -627,7 +640,7 @@ export function MonthlyView({
                     : 'text-[#334155] hover:text-[#0F172A]'
                 }`}
               >
-                Per Budget Source
+                Per Budget Approval
               </button>
               <button
                 type="button"
@@ -646,7 +659,7 @@ export function MonthlyView({
             <div
               className="inline-flex items-center p-1 bg-[#F1F5F9] rounded-xl"
               role="group"
-              aria-label="Filter Quarter Monitoring Bulanan"
+              aria-label="Filter Quarter SP Monitoring"
             >
               {(['ALL', 'Q1', 'Q2', 'Q3', 'Q4'] as const).map((q) => {
                 const active = quarterFilter === q;
@@ -674,8 +687,8 @@ export function MonthlyView({
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Cari Budget Source / SP..."
-                aria-label="Cari Budget Source atau SP pada monitoring bulanan"
+                placeholder="Cari Budget Approval / SP..."
+                aria-label="Cari Budget Approval atau SP pada SP Monitoring"
                 className="w-full h-9 pl-9 pr-3 text-sm bg-white border border-[#CBD5E1] rounded-xl text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none focus:border-[#2563EB]"
               />
             </div>
@@ -685,7 +698,7 @@ export function MonthlyView({
         {/* Scrollable Matrix Table */}
         {isEmpty ? (
           <div className="px-6 py-10 text-center text-sm font-medium text-[#64748B]">
-            Belum ada data Budget Source / SP untuk filter periode ini.
+            Belum ada data Budget Approval / SP untuk filter periode ini.
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -699,7 +712,7 @@ export function MonthlyView({
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-extrabold tracking-wide text-[#0F172A]">
-                        {groupMode === 'SOURCE' ? 'Budget Source & Daftar SP' : 'Nama SP & Quarter'}
+                        {groupMode === 'SOURCE' ? 'Budget Approval & Daftar SP' : 'Nama SP & Quarter'}
                       </span>
                       {groupMode === 'SOURCE' && filteredSourceGroups.length > 0 && (
                         <div className="flex items-center gap-1.5 text-[11px] font-semibold">
@@ -723,7 +736,7 @@ export function MonthlyView({
                     </div>
                     <div className="text-[11px] font-medium text-[#64748B] mt-0.5">
                       {groupMode === 'SOURCE'
-                        ? `${filteredSourceGroups.length} Source · ${activeRowsForFooter.length} SP · klik Source untuk buka SP`
+                        ? `${filteredSourceGroups.length} Approval · ${activeRowsForFooter.length} SP · klik baris untuk buka SP`
                         : `${filteredSpRows.length} SP · klik nama SP untuk riwayat`}
                     </div>
                   </th>
@@ -753,6 +766,18 @@ export function MonthlyView({
                     </div>
                     <div className="text-[11px] font-medium text-[#64748B] mt-0.5">
                       SP · Aktual · Sisa
+                    </div>
+                  </th>
+
+                  <th
+                    rowSpan={2}
+                    className="bg-[#ECFDF5] py-3 px-3.5 text-right align-bottom min-w-[156px] border-l border-[#99F6E4]"
+                  >
+                    <div className="text-xs font-extrabold tracking-wide text-[#0F766E]">
+                      Budget Approval
+                    </div>
+                    <div className="text-[11px] font-medium text-[#0F766E]/80 mt-0.5">
+                      Approval · Sisa
                     </div>
                   </th>
                 </tr>
@@ -821,7 +846,7 @@ export function MonthlyView({
                           key={`src-${group.sourceId}`}
                           className="bg-[#F1F5F9]/80 hover:bg-[#E2E8F0]/60 transition-colors"
                         >
-                          {/* Sticky Budget Source Summary Column */}
+                          {/* Sticky Budget Approval Header Column */}
                           <td className="sticky left-0 z-10 bg-[#F1F5F9] border-r border-[#CBD5E1] py-2.5 px-3 align-top min-w-[270px] max-w-[320px]">
                             <div className="flex items-start gap-2">
                               <button
@@ -859,19 +884,12 @@ export function MonthlyView({
                                   {group.name}
                                 </button>
                                 <div className="text-xs text-[#475569] mt-0.5 tabular-nums flex flex-wrap items-center gap-1.5">
-                                  {group.approvedAmount > 0 && (
-                                    <span>
-                                      Approval:{' '}
-                                      <strong className="text-[#0F172A]">
-                                        {formatRupiahCompact(group.approvedAmount)}
-                                      </strong>
-                                    </span>
-                                  )}
-                                  {group.approvedAmount > 0 && (
-                                    <span className="text-[#94A3B8]" aria-hidden="true">·</span>
-                                  )}
                                   <span className="font-semibold text-[#1D4ED8]">
                                     {group.spRows.length} SP
+                                  </span>
+                                  <span className="text-[#94A3B8]" aria-hidden="true">·</span>
+                                  <span className="text-[#64748B]">
+                                    {isCollapsed ? 'Klik untuk lihat SP' : 'SP terbuka'}
                                   </span>
                                   {group.isOverSource && (
                                     <span className="font-bold text-[#E11D48]">
@@ -883,25 +901,34 @@ export function MonthlyView({
                             </div>
                           </td>
 
-                          {/* Monthly Subtotal Cells for this Budget Source */}
+                          {/* Monthly Cells on Budget Approval Header: clean (no duplicate SP/Akt/Sisa numbers outside SP rows) */}
                           {visibleMonths.map((m) => {
                             const cell = group.cellsByMonth[m.monthKey];
-                            const sourceMonthKeys = getSelectableKeysForSourceMonth(
-                              group,
-                              m.monthKey
+                            const hasActivity = Boolean(cell?.hasValue);
+                            return (
+                              <td
+                                key={`src-${group.sourceId}-${m.monthKey}`}
+                                onClick={() => toggleSourceExpand(group.sourceId)}
+                                title={
+                                  hasActivity
+                                    ? `Ada SP aktif pada ${m.labelShort}. Klik untuk buka rincian SP.`
+                                    : undefined
+                                }
+                                className="py-2.5 px-2 text-center border-r border-[#E2E8F0] bg-[#F8FAFC]/80 align-middle cursor-pointer select-none"
+                              >
+                                {hasActivity ? (
+                                  <span
+                                    aria-label={`Ada SP di ${m.labelShort}`}
+                                    className="inline-block w-2 h-2 rounded-full bg-[#3B82F6]/60"
+                                  />
+                                ) : (
+                                  <span className="text-[#CBD5E1]">—</span>
+                                )}
+                              </td>
                             );
-                            return renderMetricCell({
-                              keyId: `src-${group.sourceId}-${m.monthKey}`,
-                              spAmount: cell?.spAmount ?? 0,
-                              actualAmount: cell?.actualAmount ?? 0,
-                              spareSp: cell?.spareSp ?? 0,
-                              hasValue: Boolean(cell?.hasValue),
-                              selectableKeys: sourceMonthKeys,
-                              isSourceSubtotal: true,
-                            });
                           })}
 
-                          {/* Total Column for this Budget Source */}
+                          {/* Total SP / Aktual / Sisa Column for this Budget Approval */}
                           {renderMetricCell({
                             keyId: `src-${group.sourceId}-total`,
                             spAmount: groupVisibleTotals.sp,
@@ -912,6 +939,36 @@ export function MonthlyView({
                             isSourceSubtotal: true,
                             isRowTotal: true,
                           })}
+
+                          {/* Dedicated Rightmost Budget Approval Column */}
+                          <td className="py-2 px-3.5 border-l border-[#99F6E4] bg-[#ECFDF5]/75 align-top tabular-nums whitespace-nowrap">
+                            {group.approvedAmount > 0 ? (
+                              <div className="space-y-0.5">
+                                <div className="flex items-center justify-between gap-2 text-xs">
+                                  <span className="text-[#0F766E] font-semibold">Approval</span>
+                                  <span className="font-extrabold text-[#0F172A]">
+                                    {formatRupiahCompact(group.approvedAmount)}
+                                  </span>
+                                </div>
+                                <div className="flex items-center justify-between gap-2 text-xs pt-0.5 border-t border-[#A7F3D0]">
+                                  <span className="text-[#0F766E] font-semibold">Sisa</span>
+                                  <span
+                                    className={`font-extrabold ${
+                                      group.approvedAmount - groupVisibleTotals.sp < 0
+                                        ? 'text-[#E11D48]'
+                                        : 'text-[#0F766E]'
+                                    }`}
+                                  >
+                                    {formatRupiahCompact(
+                                      group.approvedAmount - groupVisibleTotals.sp
+                                    )}
+                                  </span>
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="text-center text-[#94A3B8] py-1">—</div>
+                            )}
+                          </td>
                         </tr>,
                         ...(!isCollapsed
                           ? group.spRows.length > 0
@@ -919,10 +976,10 @@ export function MonthlyView({
                             : [
                                 <tr key={`empty-${group.sourceId}`} className="bg-white">
                                   <td
-                                    colSpan={visibleMonths.length + 2}
+                                    colSpan={visibleMonths.length + 3}
                                     className="py-2 pl-12 pr-4 text-xs text-[#94A3B8] italic"
                                   >
-                                    Belum ada SP yang naik dari Budget Source ini.
+                                    Belum ada SP yang naik dari Budget Approval ini.
                                   </td>
                                 </tr>,
                               ]
@@ -1010,6 +1067,30 @@ export function MonthlyView({
                           }`}
                         >
                           {formatRupiahCompact(filteredTotals.totalSpare)}
+                        </span>
+                      </div>
+                    </div>
+                  </td>
+
+                  {/* Rightmost Footer: Total Budget Approval & Sisa */}
+                  <td className="py-2 px-3.5 border-l border-[#99F6E4] bg-[#D1FAE5]/70 tabular-nums whitespace-nowrap">
+                    <div className="space-y-0.5">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="text-[#0F766E] font-bold">Approval</span>
+                        <span className="font-extrabold text-[#0F172A]">
+                          {formatRupiahCompact(filteredTotals.totalApproved)}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 text-xs pt-0.5 border-t border-[#6EE7B7]">
+                        <span className="text-[#0F766E] font-bold">Sisa</span>
+                        <span
+                          className={`font-extrabold ${
+                            filteredTotals.totalApprovalRemaining < 0
+                              ? 'text-[#E11D48]'
+                              : 'text-[#0F766E]'
+                          }`}
+                        >
+                          {formatRupiahCompact(filteredTotals.totalApprovalRemaining)}
                         </span>
                       </div>
                     </div>

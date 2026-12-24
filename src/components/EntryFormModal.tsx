@@ -117,11 +117,11 @@ export function EntryFormModal({
     setError('');
 
     if (entryType === 'STANDARD' && fySources.length === 0) {
-      setError('Buat Source Budget terlebih dahulu sebelum membuat SP.');
+      setError('Buat Budget Approval terlebih dahulu sebelum membuat SP.');
       return;
     }
     if (entryType === 'STANDARD' && !budgetSourceId) {
-      setError('Pilih Source Budget untuk SP ini.');
+      setError('Pilih Budget Approval untuk SP ini.');
       return;
     }
     if (!activityName.trim()) {
@@ -284,7 +284,7 @@ export function EntryFormModal({
                     htmlFor="add-source-budget"
                     className="block text-xs font-bold text-[#2B5B8C]"
                   >
-                    Budget Approval (Source Budget) *
+                    Budget Approval *
                   </label>
                   {onOpenCreateSource && (
                     <button

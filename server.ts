@@ -482,25 +482,33 @@ async function startServer() {
 
     let valid = false;
     if (envCfg) {
-      const userOk = safeStringEqual(username, envCfg.username);
+      const userOk = safeStringEqual(username.toLowerCase(), envCfg.username.toLowerCase());
       const passOk = safeStringEqual(password, envCfg.password);
       valid = userOk && passOk;
     } else if (cachedClaimedAdmin) {
-      const userOk = safeStringEqual(username, cachedClaimedAdmin.username);
+      const userOk = safeStringEqual(
+        username.toLowerCase(),
+        cachedClaimedAdmin.username.toLowerCase()
+      );
       const candidateHash = hashPassword(password, cachedClaimedAdmin.salt);
       const passOk = safeStringEqual(candidateHash, cachedClaimedAdmin.hash);
       valid = userOk && passOk;
     }
 
     if (!valid) {
-      res.status(401).json({ error: 'Username atau password Admin tidak sesuai.' });
+      res.status(401).json({
+        error:
+          'Username atau password Admin tidak sesuai. Pastikan huruf kecil/besar password tepat (cek ikon mata & Caps Lock).',
+      });
       return;
     }
 
-    const session = issueAdminToken(username);
+    loginAttempts.delete(`login:${clientKey}`);
+    const canonicalUser = envCfg ? envCfg.username : cachedClaimedAdmin!.username;
+    const session = issueAdminToken(canonicalUser);
     res.json({
       token: session.token,
-      username,
+      username: canonicalUser,
       role: 'admin',
       expiresAt: session.expiresAt,
     });
@@ -651,9 +659,18 @@ async function startServer() {
         rawLng >= -180 &&
         rawLng <= 180
       ) {
-        lat = Number(rawLat.toFixed(5));
-        lng = Number(rawLng.toFixed(5));
-        acc = Number.isFinite(rawAcc) && rawAcc >= 0 ? Math.round(rawAcc) : null;
+        const candidateAcc =
+          Number.isFinite(rawAcc) && rawAcc >= 0 ? Math.round(rawAcc * 10) / 10 : null;
+        const shouldReplace =
+          existing.latitude === null ||
+          existing.longitude === null ||
+          existing.accuracyMeters === null ||
+          (candidateAcc !== null && candidateAcc <= existing.accuracyMeters);
+        if (shouldReplace) {
+          lat = Number(rawLat.toFixed(7));
+          lng = Number(rawLng.toFixed(7));
+          acc = candidateAcc;
+        }
       }
     }
 

@@ -12,10 +12,8 @@ import {
 import {
   type BphLineItem,
   type BudgetEntry,
-  type BudgetStatus,
   type FiscalYearSummary,
   RECIPIENT_TYPE_LABELS,
-  STATUS_LABELS,
 } from '../types/budget';
 import {
   buildBphTaxBreakdown,
@@ -38,7 +36,6 @@ interface BphViewProps {
   onOpenUploadBph: () => void;
   onOpenRevise: (entry: BudgetEntry) => void;
   onOpenHistory: (entry: BudgetEntry) => void;
-  onQuickStatusChange: (entry: BudgetEntry, status: BudgetStatus) => void;
   onDelete: (entry: BudgetEntry) => void;
 }
 
@@ -51,7 +48,6 @@ export function BphView({
   onOpenUploadBph,
   onOpenRevise,
   onOpenHistory,
-  onQuickStatusChange,
   onDelete,
 }: BphViewProps) {
   const [search, setSearch] = useState('');
@@ -418,36 +414,16 @@ export function BphView({
                       </div>
 
                       <div className="flex items-center gap-1">
-                        {readOnly ? (
-                          <span className="h-7 inline-flex items-center px-2 text-[11px] font-semibold text-[#475569] bg-[#F8FAFC] border border-[#E2E8F0] rounded-md whitespace-nowrap">
-                            {STATUS_LABELS[entry.status]}
-                          </span>
-                        ) : (
-                          <>
-                            <select
-                              aria-label={`Status BPH ${entry.activityName}`}
-                              value={entry.status}
-                              onChange={(e) =>
-                                onQuickStatusChange(entry, e.target.value as BudgetStatus)
-                              }
-                              className="h-7 text-[11px] font-medium border border-[#CBD5E1] rounded-md px-1.5 bg-white cursor-pointer"
-                            >
-                              {(Object.keys(STATUS_LABELS) as BudgetStatus[]).map((st) => (
-                                <option key={st} value={st}>
-                                  {STATUS_LABELS[st]}
-                                </option>
-                              ))}
-                            </select>
-                            <button
-                              type="button"
-                              onClick={() => onOpenRevise(entry)}
-                              aria-label={`Edit BPH ${entry.activityName}`}
-                              className="inline-flex items-center gap-1 h-7 px-2 text-[11px] font-semibold text-[#9A5B1E] bg-[#FEF4E8] border border-[#F0D2AE] hover:bg-[#FCE8D0] rounded-md cursor-pointer"
-                            >
-                              <PencilLine className="w-3 h-3" />
-                              Edit
-                            </button>
-                          </>
+                        {!readOnly && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenRevise(entry)}
+                            aria-label={`Edit BPH ${entry.activityName}`}
+                            className="inline-flex items-center gap-1 h-7 px-2 text-[11px] font-semibold text-[#9A5B1E] bg-[#FEF4E8] border border-[#F0D2AE] hover:bg-[#FCE8D0] rounded-md cursor-pointer"
+                          >
+                            <PencilLine className="w-3 h-3" />
+                            Edit
+                          </button>
                         )}
                         <button
                           type="button"

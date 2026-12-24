@@ -3,7 +3,9 @@ import {
   ChevronDown,
   ChevronRight,
   Clock,
+  ExternalLink,
   Eye,
+  FolderOpen,
   Globe2,
   Laptop,
   Lock,
@@ -16,7 +18,10 @@ import {
   Trash2,
   Users,
 } from 'lucide-react';
+import type { User } from 'firebase/auth';
+import type { DriveUploadedFile } from '../lib/googleDrive';
 import { formatDateTimeId } from '../utils/budgetMath';
+import { DriveBackupSection } from './DriveBackupSection';
 import type { AdminSessionInfo } from './Sidebar';
 
 export interface VisitPageEventItem {
@@ -54,13 +59,30 @@ interface AdminPanelViewProps {
   adminSession: AdminSessionInfo | null;
   onOpenAdminLogin: () => void;
   onSessionExpired: () => void;
+  user: User | null;
+  driveAccessToken: string | null;
+  driveAuthLoading: boolean;
+  onConnectDrive: () => Promise<void>;
+  onDriveTokenExpired: () => void;
+  onBackupCurrentDataToDrive: () => Promise<DriveUploadedFile | null>;
+  driveRefreshSignal?: number;
+  onNotice?: (type: 'success' | 'error', message: string) => void;
 }
 
 export function AdminPanelView({
   adminSession,
   onOpenAdminLogin,
   onSessionExpired,
+  user,
+  driveAccessToken,
+  driveAuthLoading,
+  onConnectDrive,
+  onDriveTokenExpired,
+  onBackupCurrentDataToDrive,
+  driveRefreshSignal = 0,
+  onNotice,
 }: AdminPanelViewProps) {
+  const [adminSubTab, setAdminSubTab] = useState<'visitors' | 'drive'>('visitors');
   const [visits, setVisits] = useState<VisitLogItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -206,16 +228,57 @@ export function AdminPanelView({
 
   return (
     <div className="space-y-4">
-      {/* Header Banner */}
-      <div className="bg-white border border-[#DCE3EC] rounded-2xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
-        <div>
-          <div className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#0041C0] uppercase tracking-wide">
-            <ShieldCheck className="w-4 h-4" />
-            Panel Khusus Admin · ID {adminSession.username}
-          </div>
-          <h2 className="mt-0.5 font-display text-lg font-extrabold text-[#0F172A]">
-            Monitoring Pengunjung, Perangkat &amp; Wilayah Akses
-          </h2>
+      {/* Sub-Tab Switcher: Pengunjung & GPS vs Google Drive Backup */}
+      <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-white border border-[#DCE3EC] rounded-xl shadow-xs">
+        <button
+          type="button"
+          onClick={() => setAdminSubTab('visitors')}
+          className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-extrabold rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+            adminSubTab === 'visitors'
+              ? 'bg-[#0041C0] text-white shadow-xs'
+              : 'text-[#475569] hover:text-[#0F172A]'
+          }`}
+        >
+          <MapPin className="w-3.5 h-3.5" />
+          Pengunjung &amp; Lokasi GPS
+        </button>
+        <button
+          type="button"
+          onClick={() => setAdminSubTab('drive')}
+          className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-extrabold rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+            adminSubTab === 'drive'
+              ? 'bg-[#0D9488] text-white shadow-xs'
+              : 'text-[#475569] hover:text-[#0F172A]'
+          }`}
+        >
+          <FolderOpen className="w-3.5 h-3.5" />
+          Google Drive Backup &amp; Riwayat Upload
+        </button>
+      </div>
+
+      {adminSubTab === 'drive' ? (
+        <DriveBackupSection
+          user={user}
+          driveAccessToken={driveAccessToken}
+          driveAuthLoading={driveAuthLoading}
+          onConnectDrive={onConnectDrive}
+          onDriveTokenExpired={onDriveTokenExpired}
+          onBackupCurrentDataToDrive={onBackupCurrentDataToDrive}
+          refreshSignal={driveRefreshSignal}
+          onNotice={onNotice}
+        />
+      ) : (
+        <>
+          {/* Header Banner */}
+          <div className="bg-white border border-[#DCE3EC] rounded-2xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+            <div>
+              <div className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#0041C0] uppercase tracking-wide">
+                <ShieldCheck className="w-4 h-4" />
+                Panel Khusus Admin · ID {adminSession.username}
+              </div>
+              <h2 className="mt-0.5 font-display text-lg font-extrabold text-[#0F172A]">
+                Monitoring Pengunjung, Perangkat &amp; Lokasi GPS Akurat
+              </h2>
           <p className="text-xs text-[#64748B] mt-0.5">
             Tipe perangkat, brand/OS, browser, dan wilayah zona waktu tercatat otomatis saat website
             dibuka. Koordinat GPS akurat tercatat bila pengunjung memberikan izin lokasi browser.
@@ -430,17 +493,39 @@ export function AdminPanelView({
                         </td>
                         <td className="py-2.5 px-3">
                           <div className="text-xs font-bold text-[#0F172A]">{v.regionLabel}</div>
-                          {hasCoords ? (
-                            <a
-                              href={`https://www.openstreetmap.org/?mlat=${v.latitude}&mlon=${v.longitude}#map=15/${v.latitude}/${v.longitude}`}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 text-[11px] font-bold text-[#0F766E] hover:underline tabular-nums mt-0.5"
-                            >
-                              <MapPin className="w-3 h-3 shrink-0" />
-                              {v.latitude?.toFixed(5)}, {v.longitude?.toFixed(5)}
-                              {v.accuracyMeters !== null ? ` (±${v.accuracyMeters}m)` : ''}
-                            </a>
+                          {hasCoords && v.latitude !== null && v.longitude !== null ? (
+                            <div className="mt-1 space-y-1">
+                              <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono font-bold text-[#0F172A] tabular-nums">
+                                <span>
+                                  {v.latitude.toFixed(6)}, {v.longitude.toFixed(6)}
+                                </span>
+                                {v.accuracyMeters !== null && (
+                                  <span
+                                    className={`font-sans px-1.5 py-0.5 rounded font-extrabold text-[10px] ${
+                                      v.accuracyMeters <= 5
+                                        ? 'bg-[#ECFDF5] text-[#0F766E] border border-[#99F6E4]'
+                                        : v.accuracyMeters <= 25
+                                          ? 'bg-[#EFF6FF] text-[#1D4ED8] border border-[#BFDBFE]'
+                                          : 'bg-[#FFFBEB] text-[#B45309] border border-[#FDE68A]'
+                                    }`}
+                                  >
+                                    ±{v.accuracyMeters}m
+                                  </span>
+                                )}
+                              </div>
+                              <a
+                                href={`https://www.google.com/maps?q=${encodeURIComponent(
+                                  `${v.latitude},${v.longitude}`
+                                )}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#EEF4FF] border border-[#B8D0FF] text-[11px] font-bold text-[#0041C0] hover:bg-[#DBEAFE] transition-colors"
+                              >
+                                <MapPin className="w-3 h-3 shrink-0" />
+                                Buka Google Maps
+                                <ExternalLink className="w-2.5 h-2.5 shrink-0" />
+                              </a>
+                            </div>
                           ) : (
                             <div className="text-[11px] text-[#64748B]">
                               {v.timezone}
@@ -516,6 +601,8 @@ export function AdminPanelView({
           </table>
         </div>
       </section>
+        </>
+      )}
     </div>
   );
 }

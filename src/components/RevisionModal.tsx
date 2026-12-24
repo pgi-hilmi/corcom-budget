@@ -337,7 +337,7 @@ export function RevisionModal({
             {!isBph && fySources.length > 0 && (
               <div className="sm:col-span-2">
                 <label htmlFor="rev-source-budget" className="block text-sm font-semibold text-[#334155] mb-1">
-                  Source Budget
+                  Budget Approval
                 </label>
                 <select
                   id="rev-source-budget"

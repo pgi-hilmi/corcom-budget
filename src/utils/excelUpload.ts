@@ -3196,6 +3196,25 @@ export async function buildUnifiedDataWorkbook(params: {
   return wb;
 }
 
+export async function buildUnifiedDataWorkbookBuffer(params: {
+  fiscalYear: number;
+  existingSources: BudgetSource[];
+  existingSpEntries: BudgetEntry[];
+  existingQuotations: QuotationItem[];
+  existingBphEntries: BudgetEntry[];
+  existingBphItems?: BphLineItem[];
+  customFileName?: string;
+}): Promise<{ buffer: ExcelJS.Buffer; filename: string }> {
+  const wb = await buildUnifiedDataWorkbook(params);
+  const rawName = (params.customFileName || '').trim();
+  const safeBase = rawName
+    ? rawName.replace(/[\\/:*?"<>|\u0000-\u001F]/g, '_').trim()
+    : `Corcom-Budget-FY${params.fiscalYear}-AllInOne.xlsx`;
+  const filename = safeBase.toLowerCase().endsWith('.xlsx') ? safeBase : `${safeBase}.xlsx`;
+  const buffer = await wb.xlsx.writeBuffer();
+  return { buffer, filename };
+}
+
 export async function downloadUnifiedDataExcel(params: {
   fiscalYear: number;
   existingSources: BudgetSource[];
@@ -3203,10 +3222,9 @@ export async function downloadUnifiedDataExcel(params: {
   existingQuotations: QuotationItem[];
   existingBphEntries: BudgetEntry[];
   existingBphItems?: BphLineItem[];
+  customFileName?: string;
 }): Promise<string> {
-  const wb = await buildUnifiedDataWorkbook(params);
-  const filename = `Data-PGI-FY${params.fiscalYear}-AllInOne.xlsx`;
-  const buffer = await wb.xlsx.writeBuffer();
+  const { buffer, filename } = await buildUnifiedDataWorkbookBuffer(params);
   triggerExcelDownload(buffer, filename);
   return filename;
 }

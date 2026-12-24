@@ -21,6 +21,7 @@ export function AdminLoginModal({ open, onClose, onAuthenticated }: AdminLoginMo
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [capsLockOn, setCapsLockOn] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -29,6 +30,7 @@ export function AdminLoginModal({ open, onClose, onAuthenticated }: AdminLoginMo
     let active = true;
     setError(null);
     setPassword('');
+    setCapsLockOn(false);
     setStatusLoading(true);
     fetch('/api/admin/status', { cache: 'no-store' })
       .then(async (res) => {
@@ -185,9 +187,15 @@ export function AdminLoginModal({ open, onClose, onAuthenticated }: AdminLoginMo
                   <input
                     id="admin-username-input"
                     type="text"
-                    autoComplete="username"
+                    autoComplete="off"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    spellCheck={false}
                     value={username}
-                    onChange={(e) => setUsername(e.target.value)}
+                    onChange={(e) => {
+                      setUsername(e.target.value);
+                      if (error) setError(null);
+                    }}
                     placeholder="Masukkan ID / username admin"
                     className="w-full px-3.5 py-2.5 text-sm font-medium text-[#0F172A] bg-white border border-[#CBD5E1] focus:border-[#0041C0] focus:ring-2 focus:ring-[#0041C0]/20 rounded-xl outline-none"
                     required
@@ -205,9 +213,17 @@ export function AdminLoginModal({ open, onClose, onAuthenticated }: AdminLoginMo
                     <input
                       id="admin-password-input"
                       type={showPassword ? 'text' : 'password'}
-                      autoComplete={needsSetup ? 'new-password' : 'current-password'}
+                      autoComplete="new-password"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      spellCheck={false}
                       value={password}
-                      onChange={(e) => setPassword(e.target.value)}
+                      onChange={(e) => {
+                        setPassword(e.target.value);
+                        if (error) setError(null);
+                      }}
+                      onKeyUp={(e) => setCapsLockOn(Boolean(e.getModifierState?.('CapsLock')))}
+                      onKeyDown={(e) => setCapsLockOn(Boolean(e.getModifierState?.('CapsLock')))}
                       placeholder="Masukkan password admin (huruf kecil/besar berpengaruh)"
                       className="w-full pl-3.5 pr-10 py-2.5 text-sm font-medium text-[#0F172A] bg-white border border-[#CBD5E1] focus:border-[#0041C0] focus:ring-2 focus:ring-[#0041C0]/20 rounded-xl outline-none"
                       required
@@ -221,6 +237,11 @@ export function AdminLoginModal({ open, onClose, onAuthenticated }: AdminLoginMo
                       {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                     </button>
                   </div>
+                  {capsLockOn && (
+                    <div className="mt-1.5 text-xs font-semibold text-[#B45309] bg-[#FFFBEB] border border-[#FDE68A] rounded-lg px-2.5 py-1">
+                      Caps Lock sedang aktif — password membedakan huruf besar dan huruf kecil.
+                    </div>
+                  )}
                 </div>
               </div>
 

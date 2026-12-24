@@ -15,23 +15,19 @@ import {
 } from 'lucide-react';
 import {
   SOURCE_MOVEMENT_LABELS,
-  STATUS_LABELS,
   type BudgetEntry,
   type BudgetRevision,
   type BudgetSource,
   type BudgetSourceMovement,
-  type BudgetStatus,
   type QuotationItem,
   type SyncReminderState,
 } from '../types/budget';
 import {
   buildCombinedActivityRows,
   buildSourceBudgetRollups,
-  formatDateRangeShort,
   formatDateTimeId,
   formatRupiah,
   formatRupiahCompact,
-  getBudgetPeriodStatus,
   getSpTopUpHistorySummary,
   normalizeSourceCategory,
   resolveSpEffectiveQuarter,
@@ -56,8 +52,6 @@ interface IntegratedBudgetWorkspaceProps {
   onOpenReviseSp: (sp: BudgetEntry) => void;
   onOpenReviseQuotation: (item: QuotationItem, sp: BudgetEntry) => void;
   onOpenSpHistory: (sp: BudgetEntry) => void;
-  onQuickSpStatus: (sp: BudgetEntry, status: BudgetStatus) => void;
-  onQuickQuotationStatus: (item: QuotationItem, status: BudgetStatus) => void;
   onDeleteSp: (sp: BudgetEntry) => void;
   onDeleteQuotation: (item: QuotationItem, sp: BudgetEntry) => void;
   onOpenUploadHub: (mode: 'SOURCE' | 'SP' | 'QUOTATION') => void;
@@ -83,8 +77,6 @@ export function IntegratedBudgetWorkspace({
   onOpenReviseSp,
   onOpenReviseQuotation,
   onOpenSpHistory,
-  onQuickSpStatus,
-  onQuickQuotationStatus,
   onDeleteSp,
   onDeleteQuotation,
   onOpenUploadHub,
@@ -301,12 +293,12 @@ export function IntegratedBudgetWorkspace({
       {/* Unified Compact Colorful KPI Strip */}
       <div className="bg-white border border-[#DCE3EC] rounded-xl grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-[#E8EDF4] overflow-hidden shadow-xs">
         <div className="px-4 py-3 bg-[#ECFDF5]/60">
-          <div className="text-xs font-bold text-[#0F766E]">1. Budget Source</div>
+          <div className="text-xs font-bold text-[#0F766E]">1. Budget Approval</div>
           <div className="mt-0.5 text-xl font-extrabold text-[#0F172A] tabular-nums tracking-tight">
             {formatRupiahCompact(totals.approved)}
           </div>
           <div className="text-xs text-[#475569] tabular-nums mt-0.5">
-            {linkedRows.length} source · sisa {formatRupiahCompact(totals.approved - totals.spTotal)}
+            {linkedRows.length} approval · sisa {formatRupiahCompact(totals.approved - totals.spTotal)}
           </div>
         </div>
 
@@ -316,7 +308,7 @@ export function IntegratedBudgetWorkspace({
             {formatRupiahCompact(totals.spTotal)}
           </div>
           <div className="text-xs text-[#475569] tabular-nums mt-0.5">
-            {totals.spCount} SP · {totals.spPct.toFixed(0)}% dari Source
+            {totals.spCount} SP · {totals.spPct.toFixed(0)}% dari Approval
           </div>
         </div>
 
@@ -428,8 +420,8 @@ export function IntegratedBudgetWorkspace({
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Cari budget source, SP, activity, atau vendor..."
-              aria-label="Cari budget source, SP, atau activity"
+              placeholder="Cari Budget Approval, SP, activity, atau vendor..."
+              aria-label="Cari Budget Approval, SP, atau activity"
               className="w-full h-9 pl-9 pr-3 text-sm bg-white border border-[#CBD5E1] rounded-lg text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none focus:border-[#2563EB]"
             />
           </div>
@@ -472,7 +464,7 @@ export function IntegratedBudgetWorkspace({
                 className="h-9 inline-flex items-center gap-1.5 px-3.5 text-xs font-bold text-white bg-[#0D9488] hover:bg-[#0F766E] rounded-lg cursor-pointer whitespace-nowrap"
               >
                 <Plus className="w-4 h-4" />
-                Budget Source
+                Budget Approval
               </button>
             </div>
           )}
@@ -483,7 +475,7 @@ export function IntegratedBudgetWorkspace({
           <div
             className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[#EEF2F7]"
             role="group"
-            aria-label="Filter Category Source Budget"
+            aria-label="Filter Category Budget Approval"
           >
             <span className="text-xs font-bold text-[#64748B] mr-1">Kategori:</span>
             <button
@@ -557,7 +549,7 @@ export function IntegratedBudgetWorkspace({
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-bold text-white bg-[#0D9488] rounded-lg cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
-                Tambah Budget Source
+                Tambah Budget Approval
               </button>
             </div>
           )}
@@ -652,12 +644,12 @@ export function IntegratedBudgetWorkspace({
       ) : (
         /* ==================== MODE 1: INTEGRATED 3-LEVEL HIRARKI ==================== */
         <div className="space-y-3">
-          {/* Linked Budget Sources -> SP -> Activity */}
+          {/* Linked Budget Approvals -> SP -> Activity */}
           <div className="bg-white border border-[#DCE3EC] rounded-xl overflow-hidden divide-y divide-[#DCE3EC]">
             {/* Compact Column Header (Desktop) */}
             <div className="hidden lg:grid grid-cols-12 gap-2 px-4 py-2.5 bg-[#F8FAFC] text-xs font-bold text-[#475569]">
-              <div className="col-span-4 pl-6">1. Budget Source → 2. SP → 3. Aktual</div>
-              <div className="col-span-2 text-right text-[#0F766E]">Source</div>
+              <div className="col-span-4 pl-6">1. Budget Approval → 2. SP → 3. Aktual</div>
+              <div className="col-span-2 text-right text-[#0F766E]">Budget Approval</div>
               <div className="col-span-1 text-right text-[#1D4ED8]">SP</div>
               <div className="col-span-1 text-right text-[#6D28D9]">Actual</div>
               <div className="col-span-2 pl-2">Utilisasi</div>
@@ -714,7 +706,7 @@ export function IntegratedBudgetWorkspace({
                           {isOverApproved && (
                             <AlertTriangle
                               className="w-3.5 h-3.5 text-[#E11D48] shrink-0"
-                              aria-label="SP melebihi Budget Source"
+                              aria-label="SP melebihi Budget Approval"
                             />
                           )}
                         </div>
@@ -724,9 +716,9 @@ export function IntegratedBudgetWorkspace({
                       </button>
                     </div>
 
-                    {/* Source / SP / Actual numbers */}
+                    {/* Budget Approval / SP / Actual numbers */}
                     <div className="lg:col-span-2 lg:text-right pl-7 lg:pl-0 flex lg:block justify-between text-sm tabular-nums">
-                      <span className="lg:hidden text-[#64748B]">Source</span>
+                      <span className="lg:hidden text-[#64748B]">Budget Approval</span>
                       <div className="font-bold text-[#0F172A] whitespace-nowrap">
                         {formatRupiahCompact(row.approvedAmount)}
                       </div>
@@ -786,7 +778,7 @@ export function IntegratedBudgetWorkspace({
                           <button
                             type="button"
                             onClick={() => onOpenAdjustSource(source)}
-                            title="Top Up / Top Down / Transfer Budget Source"
+                            title="Top Up / Top Down / Transfer Budget Approval"
                             className="h-8 inline-flex items-center gap-1 px-2.5 text-xs font-semibold text-[#334155] border border-[#DCE3EC] bg-white hover:bg-[#F4F6FA] rounded-lg cursor-pointer whitespace-nowrap"
                           >
                             <ArrowRightLeft className="w-3.5 h-3.5" />
@@ -864,7 +856,6 @@ export function IntegratedBudgetWorkspace({
                         row.spRows.map((sr) => {
                           const sp = sr.sp;
                           const spExpanded = expandedSpIds.has(sp.id);
-                          const periodInfo = getBudgetPeriodStatus(sp.budgetPeriodEnd);
                           const qInfo = resolveSpEffectiveQuarter(sp);
                           const topUp = getSpTopUpHistorySummary(sp.id, sp.spAmount, revisions);
                           const spDelKey = `sp:${sp.id}`;
@@ -874,7 +865,7 @@ export function IntegratedBudgetWorkspace({
                               key={sp.id}
                               className="bg-white border border-[#E2E8F0] rounded-lg overflow-hidden"
                             >
-                              {/* SP Row */}
+                              {/* SP Row — Clean: no Q1 badge, no SP date range, no status dropdown */}
                               <div className="px-3 py-2 hover:bg-[#F8FAFC] transition-colors flex flex-col xl:flex-row xl:items-center gap-2">
                                 <div className="flex items-center gap-2 flex-1 min-w-0">
                                   <button
@@ -899,29 +890,6 @@ export function IntegratedBudgetWorkspace({
                                     <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-[#64748B]">
                                       <span className="font-mono font-bold text-[#1D4ED8]">
                                         {sp.spNumber || 'SP'}
-                                      </span>
-                                      <span aria-hidden="true">·</span>
-                                      <span className="font-semibold text-[#334155]">
-                                        {qInfo.quarterLabel}
-                                      </span>
-                                      <span aria-hidden="true">·</span>
-                                      <span>
-                                        {formatDateRangeShort(
-                                          sp.budgetPeriodStart,
-                                          sp.budgetPeriodEnd
-                                        )}
-                                      </span>
-                                      <span aria-hidden="true">·</span>
-                                      <span
-                                        className={
-                                          periodInfo.state === 'EXPIRED'
-                                            ? 'text-[#E11D48] font-bold'
-                                            : periodInfo.state === 'EXPIRING_SOON'
-                                              ? 'text-[#D97706] font-bold'
-                                              : 'text-[#0D9488] font-medium'
-                                        }
-                                      >
-                                        {periodInfo.label}
                                       </span>
                                       <span aria-hidden="true">·</span>
                                       <span className="tabular-nums">
@@ -979,26 +947,8 @@ export function IntegratedBudgetWorkspace({
 
                                 {/* SP Actions */}
                                 <div className="flex flex-wrap items-center justify-end gap-1.5 pl-6 xl:pl-0 shrink-0">
-                                  {readOnly ? (
-                                    <span className="h-8 inline-flex items-center px-2.5 text-xs font-semibold text-[#475569] bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg whitespace-nowrap">
-                                      {STATUS_LABELS[sp.status]}
-                                    </span>
-                                  ) : (
+                                  {!readOnly && (
                                     <>
-                                      <select
-                                        aria-label={`Status SP ${sp.activityName}`}
-                                        value={sp.status}
-                                        onChange={(e) =>
-                                          onQuickSpStatus(sp, e.target.value as BudgetStatus)
-                                        }
-                                        className="h-8 text-xs font-semibold border border-[#DCE3EC] rounded-lg px-2 bg-white text-[#0F172A] cursor-pointer"
-                                      >
-                                        {(Object.keys(STATUS_LABELS) as BudgetStatus[]).map((st) => (
-                                          <option key={st} value={st}>
-                                            {STATUS_LABELS[st]}
-                                          </option>
-                                        ))}
-                                      </select>
                                       <button
                                         type="button"
                                         onClick={() => onOpenAddQuotation(sp)}
@@ -1082,70 +1032,40 @@ export function IntegratedBudgetWorkspace({
                                             <th className="py-2 px-2.5 text-left whitespace-nowrap">
                                               Dokumen
                                             </th>
-                                            <th className="py-2 px-2.5 text-right whitespace-nowrap">
-                                              Amount
-                                            </th>
-                                            <th className="py-2 px-2.5 text-left whitespace-nowrap">
-                                              Status
-                                            </th>
-                                            {!readOnly && (
-                                              <th className="py-2 px-3.5 text-right whitespace-nowrap">
-                                                Aksi
+                                              <th className="py-2 px-2.5 text-right whitespace-nowrap">
+                                                Amount
                                               </th>
-                                            )}
-                                          </tr>
-                                        </thead>
-                                        <tbody className="divide-y divide-[#EEF2F6]">
-                                          {sr.actualItems.map((item) => {
-                                            const qDelKey = `q:${item.id}`;
-                                            return (
-                                              <tr key={item.id} className="hover:bg-[#F8FAFC]">
-                                                <td className="py-2.5 px-3.5 font-semibold text-[#0F172A]">
-                                                  {item.activityName}
-                                                  {item.revisionCount > 0 && (
-                                                    <span className="ml-1.5 text-xs font-bold text-[#6D28D9]">
-                                                      v{item.revisionCount}
-                                                    </span>
-                                                  )}
-                                                </td>
-                                                <td className="py-2.5 px-2.5 text-[#475569]">
-                                                  {item.vendor || '—'}
-                                                </td>
-                                                <td className="py-2.5 px-2.5 font-mono text-xs text-[#64748B] whitespace-nowrap">
-                                                  {item.quotationNumber || '—'} ·{' '}
-                                                  {item.poNumber || '—'}
-                                                </td>
-                                                <td className="py-2.5 px-2.5 text-right font-bold text-[#6D28D9] tabular-nums whitespace-nowrap">
-                                                  {formatRupiah(item.amount)}
-                                                </td>
-                                                <td className="py-2.5 px-2.5 whitespace-nowrap">
-                                                  {readOnly ? (
-                                                    <span className="text-xs font-semibold text-[#475569]">
-                                                      {STATUS_LABELS[item.status]}
-                                                    </span>
-                                                  ) : (
-                                                    <select
-                                                      aria-label={`Status activity ${item.activityName}`}
-                                                      value={item.status}
-                                                      onChange={(e) =>
-                                                        onQuickQuotationStatus(
-                                                          item,
-                                                          e.target.value as BudgetStatus
-                                                        )
-                                                      }
-                                                      className="h-7 text-xs font-medium border border-[#DCE3EC] rounded-md px-2 bg-white text-[#0F172A] cursor-pointer"
-                                                    >
-                                                      {(
-                                                        Object.keys(STATUS_LABELS) as BudgetStatus[]
-                                                      ).map((st) => (
-                                                        <option key={st} value={st}>
-                                                          {STATUS_LABELS[st]}
-                                                        </option>
-                                                      ))}
-                                                    </select>
-                                                  )}
-                                                </td>
-                                                {!readOnly && (
+                                              {!readOnly && (
+                                                <th className="py-2 px-3.5 text-right whitespace-nowrap">
+                                                  Aksi
+                                                </th>
+                                              )}
+                                            </tr>
+                                          </thead>
+                                          <tbody className="divide-y divide-[#EEF2F6]">
+                                            {sr.actualItems.map((item) => {
+                                              const qDelKey = `q:${item.id}`;
+                                              return (
+                                                <tr key={item.id} className="hover:bg-[#F8FAFC]">
+                                                  <td className="py-2.5 px-3.5 font-semibold text-[#0F172A]">
+                                                    {item.activityName}
+                                                    {item.revisionCount > 0 && (
+                                                      <span className="ml-1.5 text-xs font-bold text-[#6D28D9]">
+                                                        v{item.revisionCount}
+                                                      </span>
+                                                    )}
+                                                  </td>
+                                                  <td className="py-2.5 px-2.5 text-[#475569]">
+                                                    {item.vendor || '—'}
+                                                  </td>
+                                                  <td className="py-2.5 px-2.5 font-mono text-xs text-[#64748B] whitespace-nowrap">
+                                                    {item.quotationNumber || '—'} ·{' '}
+                                                    {item.poNumber || '—'}
+                                                  </td>
+                                                  <td className="py-2.5 px-2.5 text-right font-bold text-[#6D28D9] tabular-nums whitespace-nowrap">
+                                                    {formatRupiah(item.amount)}
+                                                  </td>
+                                                  {!readOnly && (
                                                   <td className="py-2.5 px-3.5 text-right whitespace-nowrap">
                                                     <div className="inline-flex items-center gap-1">
                                                       <button
@@ -1307,7 +1227,7 @@ export function IntegratedBudgetWorkspace({
                   </div>
                 </div>
                 <div className="rounded-lg border border-[#99F6E4] bg-[#ECFDF5] p-3">
-                  <div className="text-xs font-semibold text-[#0F766E]">Source</div>
+                  <div className="text-xs font-semibold text-[#0F766E]">Budget Approval</div>
                   <div className="text-sm font-bold text-[#0F766E] mt-0.5">
                     {formatRupiahCompact(detailRow.approvedAmount)}
                   </div>
@@ -1417,7 +1337,7 @@ export function IntegratedBudgetWorkspace({
                                   {item.activityName}
                                 </div>
                                 <div className="text-xs text-[#64748B] truncate">
-                                  {item.vendor || '—'} · {STATUS_LABELS[item.status]}
+                                  {item.vendor || '—'}
                                 </div>
                               </div>
                               <div className="font-bold text-[#6D28D9] tabular-nums shrink-0">
@@ -1432,12 +1352,12 @@ export function IntegratedBudgetWorkspace({
                 )}
               </div>
 
-              {/* Movement History (if Budget Source exists) */}
+              {/* Movement History (if Budget Approval exists) */}
               {detailRow.source && detailMovements.length > 0 && (
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
                     <div className="text-sm font-bold text-[#334155]">
-                      Riwayat Mutasi Source ({detailMovements.length})
+                      Riwayat Mutasi Budget Approval ({detailMovements.length})
                     </div>
                     {!readOnly && (
                       <button

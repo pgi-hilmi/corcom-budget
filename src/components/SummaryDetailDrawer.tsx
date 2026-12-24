@@ -1,11 +1,10 @@
 import { useEffect } from 'react';
 import { ArrowRightLeft, X } from 'lucide-react';
-import {
-  type BphLineItem,
-  type BudgetEntry,
-  type QuotationItem,
-  type SummaryDrilldownPayload,
-  STATUS_LABELS,
+import type {
+  BphLineItem,
+  BudgetEntry,
+  QuotationItem,
+  SummaryDrilldownPayload,
 } from '../types/budget';
 import {
   formatDateRangeShort,
@@ -232,8 +231,7 @@ export function SummaryDetailDrawer({
                           {sp.activityName}
                         </div>
                         <div className="text-sm text-[#475569] mt-0.5">
-                          Period: {formatDateRangeShort(sp.budgetPeriodStart, sp.budgetPeriodEnd)} ·{' '}
-                          {STATUS_LABELS[sp.status]}
+                          Period: {formatDateRangeShort(sp.budgetPeriodStart, sp.budgetPeriodEnd)}
                         </div>
                         {qInfo.quarterNote && (
                           <div className="mt-1.5 inline-flex items-center gap-1 text-xs font-semibold text-[#9A5B1E] bg-[#FEF4E8] border border-[#F0D2AE] rounded-md px-2 py-0.5">
@@ -326,7 +324,7 @@ export function SummaryDetailDrawer({
                           {item.activityName}
                         </div>
                         <div className="text-sm text-[#475569] mt-0.5">
-                          Vendor: {item.vendor || '—'} · {STATUS_LABELS[item.status]}
+                          Vendor: {item.vendor || '—'}
                         </div>
                       </div>
                       <div className="text-right shrink-0 space-y-1">

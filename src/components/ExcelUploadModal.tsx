@@ -41,10 +41,17 @@ interface ExcelUploadModalProps {
   existingQuotations: QuotationItem[];
   existingBphEntries: BudgetEntry[];
   existingBphItems: BphLineItem[];
+  lastUploadedFileName?: string;
+  driveConnected?: boolean;
+  driveEmail?: string | null;
+  onConnectDrive?: () => Promise<void>;
   syncReminder?: SyncReminderState | null;
   onDismissReminder?: () => void;
   onClose: () => void;
-  onImportUnified: (parsed: UnifiedExcelParseResult) => Promise<void>;
+  onImportUnified: (
+    parsed: UnifiedExcelParseResult,
+    uploadedMeta?: { fileName: string; rawBuffer: ArrayBuffer }
+  ) => Promise<void>;
   onExportReport: () => Promise<void> | void;
   onNotice: (message: string) => void;
 }
@@ -105,6 +112,10 @@ export function ExcelUploadModal({
   existingQuotations,
   existingBphEntries,
   existingBphItems,
+  lastUploadedFileName = '',
+  driveConnected = false,
+  driveEmail = null,
+  onConnectDrive,
   syncReminder = null,
   onDismissReminder,
   onClose,
@@ -115,6 +126,7 @@ export function ExcelUploadModal({
   const [activeTab, setActiveTab] = useState<ExcelUploadMode>(initialMode);
   const [parsedResult, setParsedResult] = useState<UnifiedExcelParseResult | null>(null);
   const [fileName, setFileName] = useState('');
+  const [rawFileBuffer, setRawFileBuffer] = useState<ArrayBuffer | null>(null);
   const [isParsing, setIsParsing] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
@@ -126,6 +138,7 @@ export function ExcelUploadModal({
       setActiveTab(initialMode);
       setParsedResult(null);
       setFileName('');
+      setRawFileBuffer(null);
       setErrorMsg('');
     }
   }, [open, initialMode]);
@@ -178,9 +191,10 @@ export function ExcelUploadModal({
         existingQuotations,
         existingBphEntries,
         existingBphItems,
+        customFileName: lastUploadedFileName || undefined,
       });
       onNotice(
-        `File ${saved} berhasil diunduh (4 Sheet: Budget Approval, SP, Actual, BPH — format 100% sama dengan upload).`
+        `File plug & play "${saved}" berhasil diunduh (4 Sheet terupdate: Budget Approval, SP, Actual, BPH).`
       );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Gagal membuat file Excel.');
@@ -197,6 +211,7 @@ export function ExcelUploadModal({
     setFileName(file.name);
     try {
       const buffer = await file.arrayBuffer();
+      setRawFileBuffer(buffer.slice(0));
       const result = await parseUnifiedExcelWorkbook({
         buffer,
         existingSources,
@@ -220,7 +235,7 @@ export function ExcelUploadModal({
         setActiveTab(firstFound.mode);
       } else {
         setErrorMsg(
-          'Tidak ditemukan sheet Budget Approval, SP, Actual, atau BPH yang valid pada file ini. Gunakan file hasil "Download 1 File Data (4 Sheet)".'
+          'Tidak ditemukan sheet Budget Approval, SP, Actual, atau BPH yang valid pada file ini. Gunakan file hasil "Download Data Excel (Plug & Play)".'
         );
       }
     } catch (err) {
@@ -230,6 +245,7 @@ export function ExcelUploadModal({
           : 'Gagal membaca file Excel. Pastikan format file adalah .xlsx.'
       );
       setParsedResult(null);
+      setRawFileBuffer(null);
     } finally {
       setIsParsing(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
@@ -241,7 +257,10 @@ export function ExcelUploadModal({
     setIsImporting(true);
     setErrorMsg('');
     try {
-      await onImportUnified(parsedResult);
+      await onImportUnified(
+        parsedResult,
+        rawFileBuffer && fileName ? { fileName, rawBuffer: rawFileBuffer } : undefined
+      );
       onClose();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Gagal menyimpan perubahan dari Excel.');
@@ -315,20 +334,63 @@ export function ExcelUploadModal({
             </div>
           )}
 
-          {/* Action Cards: Download All-in-One | Upload All-in-One | Download Laporan */}
+          {/* Google Drive Auto-Backup Status Strip */}
+          <div
+            className={`rounded-xl border px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs ${
+              driveConnected
+                ? 'bg-[#ECFDF5] border-[#99F6E4] text-[#0F766E]'
+                : 'bg-[#F8FAFC] border-[#DCE3EC] text-[#475569]'
+            }`}
+          >
+            <div className="flex items-center gap-2 font-semibold">
+              <CheckCircle2
+                className={`w-4 h-4 shrink-0 ${
+                  driveConnected ? 'text-[#0D9488]' : 'text-[#94A3B8]'
+                }`}
+              />
+              {driveConnected ? (
+                <span>
+                  Backup Google Drive aktif ({driveEmail || 'Akun Google'}): setiap file yang
+                  diupload otomatis tersimpan dengan riwayat urutan upload di Google Drive.
+                </span>
+              ) : (
+                <span>
+                  Hubungkan Google Drive (<strong>pgi.hilmi@gmail.com</strong>) agar setiap file
+                  yang diupload otomatis ter-backup &amp; tercatat riwayatnya.
+                </span>
+              )}
+            </div>
+            {!driveConnected && onConnectDrive && (
+              <button
+                type="button"
+                onClick={() => void onConnectDrive()}
+                className="px-3 py-1.5 text-xs font-bold text-[#0041C0] bg-white border border-[#B8D0FF] hover:bg-[#EEF4FF] rounded-lg cursor-pointer whitespace-nowrap"
+              >
+                Hubungkan Google Drive
+              </button>
+            )}
+          </div>
+
+          {/* Action Cards: Download Plug & Play | Upload 1 File | Download Report */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-            {/* Option 1: Download 1 File (4 Sheet) for Editing */}
+            {/* Option 1: Download 1 File Data (Plug & Play) */}
             <div className="rounded-xl border border-[#C7DCFF] bg-[#EEF4FF]/60 p-4 flex flex-col justify-between gap-3">
               <div>
                 <div className="text-xs font-extrabold text-[#0041C0] uppercase tracking-wide">
-                  1. Opsi Gonta-Ganti Data
+                  1. Download Data (Plug &amp; Play)
                 </div>
                 <div className="text-sm font-bold text-[#0F172A] mt-0.5">
-                  Download 1 File Data (4 Sheet)
+                  Format Upload 4 Sheet Terupdate
                 </div>
                 <p className="text-xs text-[#475569] mt-1">
-                  Berisi seluruh data FY{fiscalYear} saat ini dalam 4 sheet terhubung (dropdown
-                  otomatis antar sheet). Edit di Excel lalu upload kembali file yang sama.
+                  Format &amp; nama file tetap sama
+                  {lastUploadedFileName ? (
+                    <>
+                      {' '}
+                      (<strong className="text-[#0F172A]">{lastUploadedFileName}</strong>)
+                    </>
+                  ) : null}
+                  , namun isi data ikut terupdate sesuai perubahan terbaru di dashboard.
                 </p>
               </div>
               <button
@@ -338,7 +400,7 @@ export function ExcelUploadModal({
                 className="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2 text-xs font-bold text-white bg-[#0041C0] hover:bg-[#003299] disabled:opacity-60 rounded-xl cursor-pointer"
               >
                 <Download className="w-4 h-4" />
-                {isDownloading ? 'Menyiapkan 4 Sheet...' : 'Download 1 File Excel (4 Sheet)'}
+                {isDownloading ? 'Menyiapkan 4 Sheet...' : 'Download Data Excel (Plug & Play)'}
               </button>
             </div>
 
@@ -346,14 +408,14 @@ export function ExcelUploadModal({
             <div className="rounded-xl border border-[#99F6E4] bg-[#ECFDF5]/60 p-4 flex flex-col justify-between gap-3">
               <div>
                 <div className="text-xs font-extrabold text-[#0F766E] uppercase tracking-wide">
-                  2. Upload &amp; Sinkron Otomatis
+                  2. Upload 1 File Terintegrasi
                 </div>
                 <div className="text-sm font-bold text-[#0F172A] mt-0.5">
                   Upload File Excel (.xlsx)
                 </div>
                 <p className="text-xs text-[#475569] mt-1">
-                  Sistem membaca berurutan: <strong>Budget Approval → SP → Actual → BPH</strong>.
-                  Item baru, Top Up/Top Down, &amp; revisi langsung terdeteksi otomatis.
+                  Membaca <strong>Budget Approval → SP → Actual → BPH</strong> secara otomatis
+                  sekaligus mencadangkan ke Google Drive bila terhubung.
                 </p>
               </div>
               <div>
@@ -380,17 +442,17 @@ export function ExcelUploadModal({
               </div>
             </div>
 
-            {/* Option 3: Download Laporan Eksekutif */}
+            {/* Option 3: Download Report */}
             <div className="rounded-xl border border-[#DDD6FE] bg-[#F5F3FF]/60 p-4 flex flex-col justify-between gap-3">
               <div>
                 <div className="text-xs font-extrabold text-[#6D28D9] uppercase tracking-wide">
-                  3. Opsi Download Laporan
+                  3. Download Report Eksekutif
                 </div>
                 <div className="text-sm font-bold text-[#0F172A] mt-0.5">
-                  Laporan Rekap FY{fiscalYear}
+                  Report Rekap FY{fiscalYear}
                 </div>
                 <p className="text-xs text-[#475569] mt-1">
-                  Format khusus laporan manajemen (Sheet Budget Source, Sheet SP, dan Sheet Aktual
+                  Format khusus laporan manajemen (Sheet Budget Approval, Sheet SP, dan Sheet Aktual
                   SP per bulan memanjang ke kanan).
                 </p>
               </div>
@@ -400,7 +462,7 @@ export function ExcelUploadModal({
                 className="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2 text-xs font-bold text-[#6D28D9] bg-white border border-[#C4B5FD] hover:bg-[#EDE9FE] rounded-xl cursor-pointer"
               >
                 <Layers className="w-4 h-4" />
-                Download Laporan Excel
+                Download Report Excel
               </button>
             </div>
           </div>

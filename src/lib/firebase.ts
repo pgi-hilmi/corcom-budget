@@ -1,13 +1,61 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import {
+  getAuth,
+  GoogleAuthProvider,
+  onAuthStateChanged,
+  signInWithPopup,
+  type User,
+} from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
+export const WORKSPACE_SCOPES = ['https://www.googleapis.com/auth/drive.file'] as const;
+
 export const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+const firestoreDatabaseId = (firebaseConfig as { firestoreDatabaseId?: string })
+  .firestoreDatabaseId;
+export const db = firestoreDatabaseId
+  ? getFirestore(app, firestoreDatabaseId)
+  : getFirestore(app);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
-googleProvider.setCustomParameters({ prompt: 'select_account' });
+for (const scope of WORKSPACE_SCOPES) {
+  googleProvider.addScope(scope);
+}
+googleProvider.setCustomParameters({
+  prompt: 'select_account',
+  login_hint: 'pgi.hilmi@gmail.com',
+});
+
+// In-memory OAuth access token cache only (never stored in localStorage/sessionStorage)
+let cachedDriveAccessToken: string | null = null;
+
+onAuthStateChanged(auth, (u) => {
+  if (!u) {
+    cachedDriveAccessToken = null;
+  }
+});
+
+export function getDriveAccessToken(): string | null {
+  return cachedDriveAccessToken;
+}
+
+export function clearDriveAccessToken(): void {
+  cachedDriveAccessToken = null;
+}
+
+export async function signInWithGoogleDrive(): Promise<{
+  user: User;
+  accessToken: string | null;
+}> {
+  const result = await signInWithPopup(auth, googleProvider);
+  const credential = GoogleAuthProvider.credentialFromResult(result);
+  cachedDriveAccessToken = credential?.accessToken ?? null;
+  return {
+    user: result.user,
+    accessToken: cachedDriveAccessToken,
+  };
+}
 
 export enum OperationType {
   CREATE = 'create',

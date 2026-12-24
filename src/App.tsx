@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import {
   AlertCircle,
   AlertTriangle,
@@ -8,6 +8,7 @@ import {
   Database,
   Download,
   Eye,
+  FileSpreadsheet,
   Lock,
   MapPin,
   Menu,
@@ -58,10 +59,19 @@ import {
   loadLocalStore,
   saveLocalStore,
   seedCloudWorkspace,
-  updateCloudBudgetStatus,
-  updateCloudQuotationStatus,
 } from './lib/budgetRepository';
-import { auth, googleProvider, testFirestoreConnection } from './lib/firebase';
+import {
+  auth,
+  clearDriveAccessToken,
+  getDriveAccessToken,
+  signInWithGoogleDrive,
+  testFirestoreConnection,
+} from './lib/firebase';
+import {
+  DriveAuthExpiredError,
+  uploadExcelToGoogleDrive,
+  type DriveUploadedFile,
+} from './lib/googleDrive';
 import type {
   BphLineItem,
   BphPphRate,
@@ -73,16 +83,13 @@ import type {
   BudgetSourceAdjustmentInput,
   BudgetSourceFormInput,
   BudgetSourceMovement,
-  BudgetStatus,
   EntryType,
-  ExcelParsedRow,
   ExcelUploadMode,
   QuotationFormInput,
   QuotationItem,
   QuotationRevisionInput,
   SummaryDrilldownPayload,
   SyncReminderState,
-  UploadImpactReport,
 } from './types/budget';
 import {
   applyBudgetRevision,
@@ -102,6 +109,8 @@ import {
   syncParentSpTotalsFromItems,
 } from './utils/budgetMath';
 import {
+  buildUnifiedDataWorkbookBuffer,
+  downloadUnifiedDataExcel,
   resolveStatusFromLabel,
   type UnifiedExcelParseResult,
 } from './utils/excelUpload';
@@ -119,6 +128,18 @@ const VIEW_TITLES: Record<AppView, string> = {
 };
 
 const VISITOR_KEY_STORAGE = 'corcom-visitor-id';
+const LAST_UPLOADED_FILE_STORAGE = 'corcom-last-uploaded-file-by-fy';
+
+function buildTimestampedDriveFileName(baseFileName: string): string {
+  const cleanBase = baseFileName.trim().replace(/[\\/:*?"<>|]+/g, '_') || 'Corcom-Budget.xlsx';
+  const ensuredExt = /\.xlsx$/i.test(cleanBase) ? cleanBase : `${cleanBase}.xlsx`;
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+  // Avoid duplicating stamp if already prefixed
+  const stripped = ensuredExt.replace(/^\d{8}-\d{6}_/, '');
+  return `${stamp}_${stripped}`;
+}
 
 function getOrCreateVisitorKey(): string {
   try {
@@ -175,19 +196,72 @@ function BudgetMonitorApp() {
   const [resetConfirmText, setResetConfirmText] = useState('');
   const [resettingAll, setResettingAll] = useState(false);
 
-  // Admin session (stored strictly in React memory — never localStorage/sessionStorage)
+  // Admin session & Google Drive OAuth access token (strictly in React memory — never localStorage/sessionStorage)
   const [adminSession, setAdminSession] = useState<AdminSessionInfo | null>(null);
   const [showAdminLoginModal, setShowAdminLoginModal] = useState(false);
+  const [driveAccessToken, setDriveAccessToken] = useState<string | null>(() =>
+    getDriveAccessToken()
+  );
+  const [driveRefreshSignal, setDriveRefreshSignal] = useState(0);
+  const [lastUploadedFileNameByFy, setLastUploadedFileNameByFy] = useState<Record<number, string>>(
+    () => {
+      try {
+        const raw = window.localStorage.getItem(LAST_UPLOADED_FILE_STORAGE);
+        if (!raw) return {};
+        const parsed = JSON.parse(raw) as Record<string, string>;
+        const out: Record<number, string> = {};
+        for (const [k, v] of Object.entries(parsed)) {
+          const fy = Number(k);
+          if (Number.isFinite(fy) && typeof v === 'string' && v.trim()) {
+            out[fy] = v.trim();
+          }
+        }
+        return out;
+      } catch {
+        return {};
+      }
+    }
+  );
   const visitInfoRef = useRef<{ visitId: string; visitToken: string } | null>(null);
   const visitLoggedRef = useRef(false);
   const pendingPageEventsRef = useRef<Array<{ view: string; label: string }>>([]);
   const hasTrackedFirstViewRef = useRef(false);
+  const geoWatchIdRef = useRef<number | null>(null);
+  const geoStopTimerRef = useRef<number | null>(null);
   const [locationOptInState, setLocationOptInState] = useState<
     'idle' | 'requesting' | 'granted' | 'denied' | 'dismissed'
   >('idle');
+  const [locationAccuracy, setLocationAccuracy] = useState<number | null>(null);
 
   const isAdmin = Boolean(adminSession || user);
   const readOnly = !isAdmin;
+
+  const rememberUploadedFileName = (fy: number, fileName: string) => {
+    const clean = fileName.trim();
+    if (!clean) return;
+    setLastUploadedFileNameByFy((prev) => {
+      const next = { ...prev, [fy]: clean };
+      try {
+        window.localStorage.setItem(LAST_UPLOADED_FILE_STORAGE, JSON.stringify(next));
+      } catch {
+        // Ignore storage quota errors
+      }
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    return () => {
+      if (geoWatchIdRef.current !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
+        navigator.geolocation.clearWatch(geoWatchIdRef.current);
+        geoWatchIdRef.current = null;
+      }
+      if (geoStopTimerRef.current !== null) {
+        window.clearTimeout(geoStopTimerRef.current);
+        geoStopTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const [revisingEntry, setRevisingEntry] = useState<BudgetEntry | null>(null);
   const [quotationModalState, setQuotationModalState] = useState<{
@@ -363,6 +437,8 @@ function BudgetMonitorApp() {
           setAuthReady(true);
         }
       } else {
+        clearDriveAccessToken();
+        setDriveAccessToken(null);
         const local = loadLocalStore();
         // Use local !== null so an intentional "Reset Data dari 0" stays empty after reload.
         if (local !== null) {
@@ -470,37 +546,70 @@ function BudgetMonitorApp() {
     showToast('success', 'Keluar dari Mode Admin. Beralih ke Mode Lihat (Non-Admin).');
   };
 
+  const stopGeoWatch = () => {
+    if (geoWatchIdRef.current !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
+      navigator.geolocation.clearWatch(geoWatchIdRef.current);
+      geoWatchIdRef.current = null;
+    }
+    if (geoStopTimerRef.current !== null) {
+      window.clearTimeout(geoStopTimerRef.current);
+      geoStopTimerRef.current = null;
+    }
+  };
+
   const handleRequestAccurateLocation = () => {
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
       setLocationOptInState('denied');
       return;
     }
+    stopGeoWatch();
     setLocationOptInState('requesting');
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
+    setLocationAccuracy(null);
+
+    let bestAcc = Number.POSITIVE_INFINITY;
+    let receivedAnyFix = false;
+
+    const submitCoords = async (lat: number, lng: number, acc: number) => {
+      const info = visitInfoRef.current;
+      if (!info) return;
+      try {
+        await fetch(`/api/visits/${encodeURIComponent(info.visitId)}`, {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(adminSession?.token ? { Authorization: `Bearer ${adminSession.token}` } : {}),
+          },
+          body: JSON.stringify({
+            visitToken: info.visitToken,
+            locationConsent: 'GRANTED',
+            latitude: lat,
+            longitude: lng,
+            accuracyMeters: acc,
+          }),
+        });
+      } catch {
+        // Ignore network error
+      }
+    };
+
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        const acc = Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : 9999;
+        receivedAnyFix = true;
         setLocationOptInState('granted');
-        const info = visitInfoRef.current;
-        if (!info) return;
-        try {
-          await fetch(`/api/visits/${encodeURIComponent(info.visitId)}`, {
-            method: 'PATCH',
-            headers: {
-              'Content-Type': 'application/json',
-              ...(adminSession?.token ? { Authorization: `Bearer ${adminSession.token}` } : {}),
-            },
-            body: JSON.stringify({
-              visitToken: info.visitToken,
-              locationConsent: 'GRANTED',
-              latitude: pos.coords.latitude,
-              longitude: pos.coords.longitude,
-              accuracyMeters: pos.coords.accuracy,
-            }),
-          });
-        } catch {
-          // Ignore network error
+        if (acc <= bestAcc) {
+          bestAcc = acc;
+          setLocationAccuracy(Math.round(acc * 10) / 10);
+          void submitCoords(pos.coords.latitude, pos.coords.longitude, acc);
+        }
+        // Target precision achieved (<= 5m) — stop GPS sampling immediately
+        if (acc <= 5) {
+          stopGeoWatch();
         }
       },
       async () => {
+        stopGeoWatch();
+        if (receivedAnyFix) return;
         setLocationOptInState('denied');
         const info = visitInfoRef.current;
         if (!info) return;
@@ -517,15 +626,30 @@ function BudgetMonitorApp() {
           // Ignore network error
         }
       },
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
+      { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 }
     );
+
+    geoWatchIdRef.current = watchId;
+    // Cap active GPS refinement window to 18s to conserve battery while allowing GPS lock
+    geoStopTimerRef.current = window.setTimeout(() => {
+      stopGeoWatch();
+    }, 18000);
   };
 
   const handleSignIn = async () => {
     setAuthLoading(true);
     try {
-      await signInWithPopup(auth, googleProvider);
-      showToast('success', 'Berhasil masuk dengan akun Google.');
+      const result = await signInWithGoogleDrive();
+      if (result.accessToken) {
+        setDriveAccessToken(result.accessToken);
+        setDriveRefreshSignal((n) => n + 1);
+      }
+      showToast(
+        'success',
+        result.accessToken
+          ? `Terhubung ke Google & Google Drive (${result.user.email || 'akun Google'}).`
+          : `Berhasil masuk dengan akun Google (${result.user.email || 'Google'}).`
+      );
     } catch (err) {
       const msg = err instanceof Error ? err.message : '';
       if (!msg.includes('popup-closed-by-user')) {
@@ -538,8 +662,10 @@ function BudgetMonitorApp() {
 
   const handleSignOut = async () => {
     try {
+      clearDriveAccessToken();
+      setDriveAccessToken(null);
       await signOut(auth);
-      showToast('success', 'Anda keluar dari akun. Beralih ke Mode Pratinjau Lokal.');
+      showToast('success', 'Anda keluar dari akun Google. Beralih ke Mode Pratinjau Lokal.');
     } catch {
       showToast('error', 'Gagal keluar dari akun.');
     }
@@ -731,7 +857,7 @@ function BudgetMonitorApp() {
     }
     showToast(
       'success',
-      `Source Budget "${budgetSource.activityName}" (${budgetSource.code}) berhasil ditambahkan.`
+      `Budget Approval "${budgetSource.activityName}" (${budgetSource.code}) berhasil ditambahkan.`
     );
   };
 
@@ -791,10 +917,10 @@ function BudgetMonitorApp() {
         fiscalYear: targetSource.fiscalYear,
         checkSp: true,
         checkAktual: true,
-        sourceLabel: 'Perubahan Budget Source',
+        sourceLabel: 'Perubahan Budget Approval',
         headline: `"${targetSource.activityName}" berubah — cek ${linkedSpCount} SP & Aktual SP terkait.`,
         details: [
-          `Budget Source "${targetSource.activityName}" disesuaikan.`,
+          `Budget Approval "${targetSource.activityName}" disesuaikan.`,
           `Periksa kembali ${linkedSpCount} SP dan file Aktual SP agar tetap sesuai pagu.`,
         ],
         updatedAt: nowIso,
@@ -805,7 +931,7 @@ function BudgetMonitorApp() {
       'success',
       result.updatedDestination
         ? `Realokasi dari "${targetSource.activityName}" ke "${result.updatedDestination.activityName}" berhasil dicatat.`
-        : `Perubahan Source Budget "${targetSource.activityName}" tersimpan di riwayat.`
+        : `Perubahan Budget Approval "${targetSource.activityName}" tersimpan di riwayat.`
     );
   };
 
@@ -816,13 +942,13 @@ function BudgetMonitorApp() {
         await deleteCloudBudgetSource(user.uid, source.id, movIds);
       } catch (err) {
         console.error(err);
-        showToast('error', 'Gagal menghapus Source Budget dari cloud.');
+        showToast('error', 'Gagal menghapus Budget Approval dari cloud.');
         return;
       }
     }
     setBudgetSources((prev) => prev.filter((s) => s.id !== source.id));
     setSourceMovements((prev) => prev.filter((m) => m.sourceId !== source.id));
-    showToast('success', `Source Budget "${source.activityName}" dihapus.`);
+    showToast('success', `Budget Approval "${source.activityName}" dihapus.`);
   };
 
   const handleAddEntry = async (input: BudgetFormInput) => {
@@ -1052,40 +1178,6 @@ function BudgetMonitorApp() {
     );
   };
 
-  const handleQuickStatusChange = async (entry: BudgetEntry, status: BudgetStatus) => {
-    if (entry.status === status) return;
-    const updated = { ...entry, status, updatedAt: new Date().toISOString() };
-    setBudgets((prev) => prev.map((b) => (b.id === entry.id ? updated : b)));
-    if (user) {
-      try {
-        await updateCloudBudgetStatus(user.uid, entry.id, status);
-      } catch (err) {
-        console.error(err);
-        setBudgets((prev) => prev.map((b) => (b.id === entry.id ? entry : b)));
-        showToast('error', 'Gagal memperbarui status di cloud.');
-        return;
-      }
-    }
-    showToast('success', `Status "${entry.activityName}" diperbarui.`);
-  };
-
-  const handleQuickQuotationStatus = async (item: QuotationItem, status: BudgetStatus) => {
-    if (item.status === status) return;
-    const updated = { ...item, status, updatedAt: new Date().toISOString() };
-    setQuotations((prev) => prev.map((q) => (q.id === item.id ? updated : q)));
-    if (user) {
-      try {
-        await updateCloudQuotationStatus(user.uid, item.id, status);
-      } catch (err) {
-        console.error(err);
-        setQuotations((prev) => prev.map((q) => (q.id === item.id ? item : q)));
-        showToast('error', 'Gagal memperbarui status perintilan di cloud.');
-        return;
-      }
-    }
-    showToast('success', `Status "${item.activityName}" diperbarui.`);
-  };
-
   const handleDeleteEntry = async (entry: BudgetEntry) => {
     const childQtnIds = quotations.filter((q) => q.spId === entry.id).map((q) => q.id);
     const childRevIds = revisions.filter((r) => r.budgetId === entry.id).map((r) => r.id);
@@ -1138,7 +1230,10 @@ function BudgetMonitorApp() {
     showToast('success', `Perintilan "${item.activityName}" dihapus & total SP disesuaikan.`);
   };
 
-  const handleUnifiedExcelImport = async (parsed: UnifiedExcelParseResult) => {
+  const handleUnifiedExcelImport = async (
+    parsed: UnifiedExcelParseResult,
+    uploadedMeta?: { fileName: string; rawBuffer: ArrayBuffer }
+  ) => {
     if (!isAdmin) {
       setShowAdminLoginModal(true);
       return;
@@ -1281,7 +1376,7 @@ function BudgetMonitorApp() {
               row.reason || 'Penyesuaian Budget Approval via Excel'
             );
           } else {
-            applyStep('TOP_UP', 0, row.reason || 'Pembaruan detail Source Budget via Excel');
+            applyStep('TOP_UP', 0, row.reason || 'Pembaruan detail Budget Approval via Excel');
           }
         }
       }
@@ -1718,15 +1813,115 @@ function BudgetMonitorApp() {
     }
     if (movedCount > 0) summaryParts.push(`${movedCount} pindah Q otomatis`);
 
+    if (uploadedMeta?.fileName) {
+      rememberUploadedFileName(fiscalYear, uploadedMeta.fileName);
+    }
+
+    let driveBackupSuffix = '';
+    if (uploadedMeta?.rawBuffer && driveAccessToken) {
+      try {
+        const driveFileName = buildTimestampedDriveFileName(
+          uploadedMeta.fileName || `Corcom-Budget-FY${fiscalYear}-AllInOne.xlsx`
+        );
+        await uploadExcelToGoogleDrive(driveAccessToken, {
+          fileName: driveFileName,
+          buffer: uploadedMeta.rawBuffer,
+          description: `Upload otomatis Corcom Budget Monitor FY${fiscalYear} oleh ${defaultChangedBy}`,
+        });
+        setDriveRefreshSignal((n) => n + 1);
+        driveBackupSuffix = ' · Tersimpan ke Google Drive';
+      } catch (err) {
+        if (err instanceof DriveAuthExpiredError) {
+          clearDriveAccessToken();
+          setDriveAccessToken(null);
+          driveBackupSuffix = ' · Sesi Google Drive kedaluwarsa (hubungkan ulang di Panel Admin)';
+        } else {
+          driveBackupSuffix = ' · Gagal auto-backup ke Google Drive';
+        }
+      }
+    }
+
     showToast(
       'success',
       summaryParts.length > 0
-        ? `1 File Excel (4 Sheet) berhasil diterapkan: ${summaryParts.join(' · ')}.`
-        : 'Tidak ada perubahan baru pada file Excel.'
+        ? `1 File Excel (4 Sheet) berhasil diterapkan: ${summaryParts.join(' · ')}.${driveBackupSuffix}`
+        : `File Excel dibaca tanpa perubahan baru.${driveBackupSuffix}`
     );
   };
 
+  const handleBackupCurrentDataToDrive = async (): Promise<DriveUploadedFile | null> => {
+    if (!isAdmin) {
+      setShowAdminLoginModal(true);
+      return null;
+    }
+    if (!driveAccessToken) {
+      showToast('error', 'Hubungkan akun Google Drive terlebih dahulu.');
+      return null;
+    }
+    try {
+      const { filename, buffer } = await buildUnifiedDataWorkbookBuffer({
+        fiscalYear,
+        existingSources: budgetSources,
+        existingSpEntries,
+        existingQuotations: quotations,
+        existingBphEntries,
+        existingBphItems: bphItems,
+        customFileName: lastUploadedFileNameByFy[fiscalYear],
+      });
+      const bytes = new Uint8Array(buffer);
+      const arrayBuffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+      const driveFileName = buildTimestampedDriveFileName(filename);
+      const uploaded = await uploadExcelToGoogleDrive(driveAccessToken, {
+        fileName: driveFileName,
+        buffer: arrayBuffer,
+        description: `Backup manual Corcom Budget Monitor FY${fiscalYear} oleh ${defaultChangedBy}`,
+      });
+      setDriveRefreshSignal((n) => n + 1);
+      showToast('success', `Data FY${fiscalYear} berhasil dibackup ke Google Drive: ${uploaded.name}`);
+      return uploaded;
+    } catch (err) {
+      if (err instanceof DriveAuthExpiredError) {
+        clearDriveAccessToken();
+        setDriveAccessToken(null);
+        showToast('error', 'Sesi Google Drive kedaluwarsa. Silakan hubungkan ulang.');
+        return null;
+      }
+      showToast(
+        'error',
+        err instanceof Error ? err.message : 'Gagal mencadangkan data ke Google Drive.'
+      );
+      return null;
+    }
+  };
+
+  const handleDownloadPlugAndPlayExcel = async () => {
+    if (!isAdmin) {
+      setShowAdminLoginModal(true);
+      return;
+    }
+    try {
+      const savedName = lastUploadedFileNameByFy[fiscalYear];
+      const downloadedName = await downloadUnifiedDataExcel({
+        fiscalYear,
+        existingSources: budgetSources,
+        existingSpEntries,
+        existingQuotations: quotations,
+        existingBphEntries,
+        existingBphItems: bphItems,
+        customFileName: savedName,
+      });
+      showToast('success', `Data Excel Plug & Play berhasil diunduh: ${downloadedName}`);
+    } catch (err) {
+      console.error(err);
+      showToast('error', 'Gagal mengunduh Data Excel.');
+    }
+  };
+
   const handleExportExcel = async () => {
+    if (!isAdmin) {
+      setShowAdminLoginModal(true);
+      return;
+    }
     setExporting(true);
     try {
       const filename = await exportBudgetExcel({
@@ -1737,10 +1932,10 @@ function BudgetMonitorApp() {
         quotations,
         revisions,
       });
-      showToast('success', `Laporan Summary Excel berhasil diunduh: ${filename}`);
+      showToast('success', `Report Excel berhasil diunduh: ${filename}`);
     } catch (err) {
       console.error(err);
-      showToast('error', 'Gagal mengekspor Excel. Silakan coba kembali.');
+      showToast('error', 'Gagal mengekspor Report Excel. Silakan coba kembali.');
     } finally {
       setExporting(false);
     }
@@ -1819,33 +2014,45 @@ function BudgetMonitorApp() {
               ))}
             </div>
 
-            {isAdmin && (
-              <button
-                type="button"
-                onClick={() =>
-                  openUploadHub(activeView === 'bph' ? 'BPH' : 'SOURCE')
-                }
-                className="inline-flex items-center gap-1.5 h-9 px-3 text-sm font-bold text-[#0F766E] bg-[#ECFDF5] border border-[#99F6E4] hover:bg-[#D1FAE5] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Upload className="w-4 h-4 shrink-0" />
-                <span className="hidden lg:inline">Upload Excel</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={handleExportExcel}
-              disabled={exporting}
-              className="inline-flex items-center gap-1.5 h-9 px-3 text-sm font-semibold text-[#1E293B] bg-white border border-[#CBD5E1] hover:bg-[#F8FAFC] disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Download className="w-4 h-4 shrink-0" />
-              <span className="hidden lg:inline">
-                {exporting ? 'Menyiapkan...' : 'Laporan Excel'}
-              </span>
-            </button>
-
             {isAdmin ? (
               <>
+                <button
+                  type="button"
+                  onClick={() =>
+                    openUploadHub(activeView === 'bph' ? 'BPH' : 'SOURCE')
+                  }
+                  className="inline-flex items-center gap-1.5 h-9 px-3 text-sm font-bold text-[#0F766E] bg-[#ECFDF5] border border-[#99F6E4] hover:bg-[#D1FAE5] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Upload className="w-4 h-4 shrink-0" />
+                  <span className="hidden lg:inline">Upload Excel</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleDownloadPlugAndPlayExcel}
+                  title={
+                    lastUploadedFileNameByFy[fiscalYear]
+                      ? `Download Data Excel Plug & Play (${lastUploadedFileNameByFy[fiscalYear]})`
+                      : 'Download Data Excel 4 Sheet (Plug & Play)'
+                  }
+                  className="inline-flex items-center gap-1.5 h-9 px-3 text-sm font-semibold text-[#1D4ED8] bg-[#EFF6FF] border border-[#BFDBFE] hover:bg-[#DBEAFE] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-4 h-4 shrink-0" />
+                  <span className="hidden xl:inline">Data Excel</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleExportExcel}
+                  disabled={exporting}
+                  className="inline-flex items-center gap-1.5 h-9 px-3 text-sm font-semibold text-[#1E293B] bg-white border border-[#CBD5E1] hover:bg-[#F8FAFC] disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Download className="w-4 h-4 shrink-0" />
+                  <span className="hidden lg:inline">
+                    {exporting ? 'Menyiapkan...' : 'Report Excel'}
+                  </span>
+                </button>
+
                 <button
                   type="button"
                   onClick={() => {
@@ -1880,7 +2087,7 @@ function BudgetMonitorApp() {
                     {activeView === 'bph'
                       ? 'Tambah BPH'
                       : activeView === 'workspace'
-                        ? 'Budget Source'
+                        ? 'Budget Approval'
                         : 'Tambah SP'}
                   </span>
                   <span className="sm:hidden">Tambah</span>
@@ -2033,8 +2240,6 @@ function BudgetMonitorApp() {
                 setQuotationModalState({ parentSp: sp, editingItem: item })
               }
               onOpenSpHistory={(sp) => setHistoryEntry(sp)}
-              onQuickSpStatus={handleQuickStatusChange}
-              onQuickQuotationStatus={handleQuickQuotationStatus}
               onDeleteSp={handleDeleteEntry}
               onDeleteQuotation={handleDeleteQuotation}
               onOpenUploadHub={(mode) => openUploadHub(mode)}
@@ -2052,7 +2257,6 @@ function BudgetMonitorApp() {
               onOpenUploadBph={() => openUploadHub('BPH')}
               onOpenRevise={(entry) => setRevisingEntry(entry)}
               onOpenHistory={(entry) => setHistoryEntry(entry)}
-              onQuickStatusChange={handleQuickStatusChange}
               onDelete={handleDeleteEntry}
             />
           ) : activeView === 'schedule' ? (
@@ -2074,7 +2278,7 @@ function BudgetMonitorApp() {
                         : 'text-[#475569] hover:text-[#0F172A]'
                     }`}
                   >
-                    Monitoring Bulanan (Source & SP)
+                    Monitoring Bulanan (Approval &amp; SP)
                   </button>
                   <button
                     type="button"
@@ -2125,6 +2329,17 @@ function BudgetMonitorApp() {
               adminSession={adminSession}
               onOpenAdminLogin={() => setShowAdminLoginModal(true)}
               onSessionExpired={() => setAdminSession(null)}
+              user={user}
+              driveAccessToken={driveAccessToken}
+              driveAuthLoading={authLoading}
+              onConnectDrive={handleSignIn}
+              onDriveTokenExpired={() => {
+                clearDriveAccessToken();
+                setDriveAccessToken(null);
+              }}
+              onBackupCurrentDataToDrive={handleBackupCurrentDataToDrive}
+              driveRefreshSignal={driveRefreshSignal}
+              onNotice={showToast}
             />
           ) : (
             <RevisionLogView
@@ -2135,31 +2350,61 @@ function BudgetMonitorApp() {
             />
           )}
 
-          {/* Transparent, Optional Location Permission Notice (Never Hidden or Covert) */}
-          {locationOptInState === 'idle' && (
+          {/* Transparent, Optional High-Accuracy GPS Location Permission Notice */}
+          {(locationOptInState === 'idle' ||
+            locationOptInState === 'requesting' ||
+            locationOptInState === 'granted') && (
             <div className="pt-2">
               <div className="rounded-xl border border-[#DCE3EC] bg-white px-4 py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs text-[#475569]">
                 <div className="flex items-center gap-2">
-                  <MapPin className="w-4 h-4 text-[#0041C0] shrink-0" />
-                  <span>
-                    Opsional: Bagikan lokasi wilayah akses Anda untuk statistik kunjungan Panel Admin.
-                  </span>
+                  <MapPin
+                    className={`w-4 h-4 shrink-0 ${
+                      locationOptInState === 'granted' ? 'text-[#0D9488]' : 'text-[#0041C0]'
+                    }`}
+                  />
+                  {locationOptInState === 'requesting' ? (
+                    <span className="font-medium text-[#1D4ED8]">
+                      Menyempurnakan akurasi GPS (target 2–5 meter jika perangkat mendukung)...
+                    </span>
+                  ) : locationOptInState === 'granted' ? (
+                    <span className="font-medium text-[#0F766E]">
+                      Lokasi GPS aktif
+                      {locationAccuracy !== null ? ` (akurasi ±${locationAccuracy} m)` : ''} · Tercatat untuk statistik Panel Admin.
+                    </span>
+                  ) : (
+                    <span>
+                      Opsional: Bagikan lokasi GPS akurat (latitude/longitude) untuk statistik kunjungan Panel Admin.
+                    </span>
+                  )}
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={handleRequestAccurateLocation}
-                    className="px-3 py-1.5 font-bold text-[#0041C0] bg-[#EEF4FF] border border-[#B8D0FF] hover:bg-[#DBEAFE] rounded-lg cursor-pointer whitespace-nowrap"
-                  >
-                    Izinkan Lokasi
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setLocationOptInState('dismissed')}
-                    className="px-2.5 py-1.5 font-semibold text-[#64748B] hover:text-[#0F172A] rounded-lg cursor-pointer whitespace-nowrap"
-                  >
-                    Lewati
-                  </button>
+                  {locationOptInState === 'idle' && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={handleRequestAccurateLocation}
+                        className="px-3 py-1.5 font-bold text-[#0041C0] bg-[#EEF4FF] border border-[#B8D0FF] hover:bg-[#DBEAFE] rounded-lg cursor-pointer whitespace-nowrap"
+                      >
+                        Izinkan GPS Akurat
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setLocationOptInState('dismissed')}
+                        className="px-2.5 py-1.5 font-semibold text-[#64748B] hover:text-[#0F172A] rounded-lg cursor-pointer whitespace-nowrap"
+                      >
+                        Lewati
+                      </button>
+                    </>
+                  )}
+                  {locationOptInState === 'granted' && (
+                    <button
+                      type="button"
+                      onClick={() => setLocationOptInState('dismissed')}
+                      className="px-2.5 py-1 font-semibold text-[#64748B] hover:text-[#0F172A] rounded-lg cursor-pointer whitespace-nowrap"
+                    >
+                      Tutup
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
@@ -2221,6 +2466,10 @@ function BudgetMonitorApp() {
           existingQuotations={quotations}
           existingBphEntries={existingBphEntries}
           existingBphItems={bphItems}
+          lastUploadedFileName={lastUploadedFileNameByFy[fiscalYear]}
+          driveConnected={Boolean(driveAccessToken)}
+          driveEmail={user?.email ?? null}
+          onConnectDrive={handleSignIn}
           syncReminder={syncReminder}
           onDismissReminder={() => updateSyncReminder(null)}
           onClose={() => setShowUploadModal(false)}
@@ -2269,7 +2518,7 @@ function BudgetMonitorApp() {
               <div className="grid grid-cols-4 gap-2 font-mono text-center">
                 <div className="p-2.5 rounded-lg bg-[#EAF6F2] border border-[#BCE0D5]">
                   <div className="text-lg font-bold text-[#1F6E5C]">{budgetSources.length}</div>
-                  <div className="font-sans text-[11px] text-[#475569]">Source</div>
+                  <div className="font-sans text-[11px] text-[#475569]">Approval</div>
                 </div>
                 <div className="p-2.5 rounded-lg bg-[#EBF2F9] border border-[#C6DAF0]">
                   <div className="text-lg font-bold text-[#2B5B8C]">{existingSpEntries.length}</div>

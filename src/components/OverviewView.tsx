@@ -340,14 +340,14 @@ export function OverviewView({
 
       {/* 4 Vibrant, Color-Coded, Readable KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
-        {/* Card 1: Budget Source (Teal / Emerald) */}
+        {/* Card 1: Budget Approval (Teal / Emerald) */}
         <button
           type="button"
           onClick={() => onJumpToWorkspace('hierarchy', selectedQuarter)}
           className="text-left bg-[#ECFDF5] border border-[#99F6E4] hover:border-[#0D9488] rounded-2xl p-4 transition-all cursor-pointer group"
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="text-sm font-extrabold text-[#0F766E]">1. Budget Source</span>
+            <span className="text-sm font-extrabold text-[#0F766E]">1. Budget Approval</span>
             <span className="text-xs font-bold text-[#0D9488] group-hover:translate-x-0.5 transition-transform">
               {readOnly ? 'Lihat →' : 'Kelola →'}
             </span>
@@ -356,7 +356,7 @@ export function OverviewView({
             {formatRupiahCompact(activeMetrics.sourceApproved)}
           </div>
           <div className="mt-1.5 text-sm font-medium text-[#0F766E] tabular-nums">
-            {activeMetrics.sourceCount} source · {spOfSourcePct.toFixed(0)}% jadi SP
+            {activeMetrics.sourceCount} approval · {spOfSourcePct.toFixed(0)}% jadi SP
           </div>
         </button>
 
@@ -603,7 +603,7 @@ export function OverviewView({
 
           {sourcePools.groups.length === 0 ? (
             <div className="flex-1 flex items-center justify-center text-sm text-[#64748B] py-8">
-              Belum ada Budget Source pada periode {activeMetrics.label}.
+              Belum ada Budget Approval pada periode {activeMetrics.label}.
             </div>
           ) : (
             <div className="space-y-3 flex-1 overflow-y-auto max-h-[300px] pr-1">

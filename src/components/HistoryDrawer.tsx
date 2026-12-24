@@ -13,7 +13,6 @@ import {
   type BudgetRevision,
   type QuotationItem,
   RECIPIENT_TYPE_LABELS,
-  STATUS_LABELS,
 } from '../types/budget';
 import {
   calculateSpareSp,
@@ -112,7 +111,7 @@ export function HistoryDrawer({
               {entry.activityName}
             </h2>
             <div className="text-xs text-[#475569] mt-0.5">
-              {formatShortDate(entry.transactionDate)} · {STATUS_LABELS[entry.status]}
+              {formatShortDate(entry.transactionDate)}
               {!isBph &&
                 ` · Period ${formatDateRangeShort(entry.budgetPeriodStart, entry.budgetPeriodEnd)}`}
             </div>
@@ -200,7 +199,7 @@ export function HistoryDrawer({
                         <div className="min-w-0">
                           <div className="font-bold text-[#172033]">{q.activityName}</div>
                           <div className="text-[#64748B] mt-0.5">
-                            {q.vendor || '—'} · {STATUS_LABELS[q.status]}
+                            {q.vendor || '—'}
                           </div>
                         </div>
                         <div className="text-right shrink-0">

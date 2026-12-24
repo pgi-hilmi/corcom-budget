@@ -97,7 +97,7 @@ export function SourceBudgetModal({
 
     if (!isAdjust) {
       if (!activityName.trim()) {
-        setError('Nama Source Budget wajib diisi.');
+        setError('Nama Budget Approval wajib diisi.');
         return;
       }
       if (firstPlanAmount <= 0) {
@@ -117,7 +117,7 @@ export function SourceBudgetModal({
         });
         onClose();
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Gagal menyimpan Source Budget.');
+        setError(err instanceof Error ? err.message : 'Gagal menyimpan Budget Approval.');
       } finally {
         setSubmitting(false);
       }
@@ -126,7 +126,7 @@ export function SourceBudgetModal({
 
     if (!editingSource) return;
     if (!activityName.trim()) {
-      setError('Nama Source Budget wajib diisi.');
+      setError('Nama Budget Approval wajib diisi.');
       return;
     }
     if (adjustAmount <= 0) {
@@ -138,7 +138,7 @@ export function SourceBudgetModal({
       return;
     }
     if (movementType === 'TRANSFER_OUT' && destinationMode === 'INTERNAL' && !destinationSourceId) {
-      setError('Pilih Source Budget tujuan.');
+      setError('Pilih Budget Approval tujuan.');
       return;
     }
     if (
@@ -195,7 +195,7 @@ export function SourceBudgetModal({
         <div className="px-6 py-4 border-b border-[#DCE3EC] bg-[#F4F6FA] flex items-center justify-between shrink-0">
           <div>
             <h2 id="source-budget-modal-title" className="text-lg font-bold text-[#172033]">
-              {isAdjust ? 'Mutasi Source Budget' : `Tambah Source Budget FY${fiscalYear}`}
+              {isAdjust ? 'Mutasi Budget Approval' : `Tambah Budget Approval FY${fiscalYear}`}
             </h2>
             {isAdjust && editingSource && (
               <div className="text-xs font-mono text-[#475569] mt-0.5">
@@ -206,7 +206,7 @@ export function SourceBudgetModal({
           <button
             type="button"
             onClick={onClose}
-            aria-label="Tutup form Source Budget"
+            aria-label="Tutup form Budget Approval"
             className="p-2 text-[#475569] hover:text-[#172033] hover:bg-slate-200/70 rounded-lg cursor-pointer"
           >
             <X className="w-5 h-5" />
@@ -221,7 +221,7 @@ export function SourceBudgetModal({
                   htmlFor="src-activity"
                   className="block text-sm font-semibold text-[#334155] mb-1.5"
                 >
-                  Nama Source Budget (Approval) *
+                  Nama Budget Approval *
                 </label>
                 <input
                   id="src-activity"
@@ -421,7 +421,7 @@ export function SourceBudgetModal({
                           checked={destinationMode === 'INTERNAL'}
                           onChange={() => setDestinationMode('INTERNAL')}
                         />
-                        Ke Source lain
+                        Ke Budget Approval lain
                       </label>
                       <label className="inline-flex items-center gap-1.5 cursor-pointer">
                         <input
@@ -437,12 +437,12 @@ export function SourceBudgetModal({
                     {destinationMode === 'INTERNAL' ? (
                       <select
                         id="src-dest-select"
-                        aria-label="Source Budget tujuan"
+                        aria-label="Budget Approval tujuan"
                         value={destinationSourceId}
                         onChange={(e) => setDestinationSourceId(e.target.value)}
                         className="w-full px-3 py-2 text-sm border border-[#F0D2AE] rounded-xl bg-white text-[#172033]"
                       >
-                        <option value="">-- Pilih Source Tujuan --</option>
+                        <option value="">-- Pilih Budget Approval Tujuan --</option>
                         {sameFyOtherSources.map((s) => (
                           <option key={s.id} value={s.id}>
                             [Q{s.quarter} · {normalizeSourceCategory(s.sourceCategory)}] {s.activityName} ({formatRupiah(s.currentAmount)})
