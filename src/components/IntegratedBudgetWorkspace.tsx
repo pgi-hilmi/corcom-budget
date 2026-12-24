@@ -63,6 +63,7 @@ interface IntegratedBudgetWorkspaceProps {
   onOpenUploadHub: (mode: 'SOURCE' | 'SP' | 'QUOTATION') => void;
   syncReminder?: SyncReminderState | null;
   onDismissSyncReminder?: () => void;
+  readOnly?: boolean;
 }
 
 export function IntegratedBudgetWorkspace({
@@ -89,6 +90,7 @@ export function IntegratedBudgetWorkspace({
   onOpenUploadHub,
   syncReminder,
   onDismissSyncReminder,
+  readOnly = false,
 }: IntegratedBudgetWorkspaceProps) {
   const [mode, setMode] = useState<WorkspaceDisplayMode>(initialMode);
   const [quarterFilter, setQuarterFilter] = useState<'ALL' | 'Q1' | 'Q2' | 'Q3' | 'Q4'>(
@@ -261,8 +263,8 @@ export function IntegratedBudgetWorkspace({
 
   return (
     <div className="space-y-3.5">
-      {/* Cross-Document Sync Reminder Banner */}
-      {activeReminder && (
+      {/* Cross-Document Sync Reminder Banner (Admin Only) */}
+      {!readOnly && activeReminder && (
         <div
           role="alert"
           className="rounded-xl border border-[#FDBA74] bg-gradient-to-r from-[#FFF7ED] via-[#FFFBEB] to-[#FEF3C7] px-4 py-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3 shadow-xs"
@@ -470,25 +472,27 @@ export function IntegratedBudgetWorkspace({
           </div>
         )}
 
-        {/* Quick Actions */}
-        <div className="flex items-center gap-1.5 shrink-0 ml-auto">
-          <button
-            type="button"
-            onClick={() => onOpenUploadHub('SOURCE')}
-            className="h-9 inline-flex items-center gap-1.5 px-3 text-xs font-bold text-[#0F766E] bg-[#ECFDF5] border border-[#99F6E4] hover:bg-[#D1FAE5] rounded-lg cursor-pointer whitespace-nowrap"
-          >
-            <Upload className="w-3.5 h-3.5" />
-            Excel
-          </button>
-          <button
-            type="button"
-            onClick={onOpenCreateSource}
-            className="h-9 inline-flex items-center gap-1.5 px-3.5 text-xs font-bold text-white bg-[#0D9488] hover:bg-[#0F766E] rounded-lg cursor-pointer whitespace-nowrap"
-          >
-            <Plus className="w-4 h-4" />
-            Budget Source
-          </button>
-        </div>
+        {/* Quick Actions (Admin Only) */}
+        {!readOnly && (
+          <div className="flex items-center gap-1.5 shrink-0 ml-auto">
+            <button
+              type="button"
+              onClick={() => onOpenUploadHub('SOURCE')}
+              className="h-9 inline-flex items-center gap-1.5 px-3 text-xs font-bold text-[#0F766E] bg-[#ECFDF5] border border-[#99F6E4] hover:bg-[#D1FAE5] rounded-lg cursor-pointer whitespace-nowrap"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              Excel
+            </button>
+            <button
+              type="button"
+              onClick={onOpenCreateSource}
+              className="h-9 inline-flex items-center gap-1.5 px-3.5 text-xs font-bold text-white bg-[#0D9488] hover:bg-[#0F766E] rounded-lg cursor-pointer whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4" />
+              Budget Source
+            </button>
+          </div>
+        )}
       </div>
 
       {blockedMsg && (
@@ -514,24 +518,26 @@ export function IntegratedBudgetWorkspace({
           <p className="text-sm font-semibold text-[#334155]">
             Belum ada data pada filter ini.
           </p>
-          <div className="flex items-center justify-center gap-2">
-            <button
-              type="button"
-              onClick={() => onOpenUploadHub('SOURCE')}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-bold text-[#0F766E] bg-[#ECFDF5] border border-[#99F6E4] rounded-lg cursor-pointer"
-            >
-              <Upload className="w-4 h-4" />
-              Upload Excel
-            </button>
-            <button
-              type="button"
-              onClick={onOpenCreateSource}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-bold text-white bg-[#0D9488] rounded-lg cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-              Tambah Budget Source
-            </button>
-          </div>
+          {!readOnly && (
+            <div className="flex items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => onOpenUploadHub('SOURCE')}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-bold text-[#0F766E] bg-[#ECFDF5] border border-[#99F6E4] rounded-lg cursor-pointer"
+              >
+                <Upload className="w-4 h-4" />
+                Upload Excel
+              </button>
+              <button
+                type="button"
+                onClick={onOpenCreateSource}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-bold text-white bg-[#0D9488] rounded-lg cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                Tambah Budget Source
+              </button>
+            </div>
+          )}
         </div>
       ) : mode === 'utilization' ? (
         /* ==================== MODE 2: COMPACT UTILISASI LIST ==================== */
@@ -743,24 +749,28 @@ export function IntegratedBudgetWorkspace({
 
                     {/* Direct Integrated Actions */}
                     <div className="lg:col-span-2 pl-7 lg:pl-0 flex items-center justify-end gap-1">
-                      <button
-                        type="button"
-                        onClick={() => onOpenAddSpForSource(source)}
-                        title={`Tambah SP di bawah ${source.activityName}`}
-                        className="h-8 inline-flex items-center gap-1 px-2.5 text-xs font-bold text-[#1D4ED8] bg-[#EFF6FF] border border-[#BFDBFE] hover:bg-[#DBEAFE] rounded-lg cursor-pointer whitespace-nowrap"
-                      >
-                        <Plus className="w-3.5 h-3.5" />
-                        SP
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onOpenAdjustSource(source)}
-                        title="Top Up / Top Down / Transfer Budget Source"
-                        className="h-8 inline-flex items-center gap-1 px-2.5 text-xs font-semibold text-[#334155] border border-[#DCE3EC] bg-white hover:bg-[#F4F6FA] rounded-lg cursor-pointer whitespace-nowrap"
-                      >
-                        <ArrowRightLeft className="w-3.5 h-3.5" />
-                        Mutasi
-                      </button>
+                      {!readOnly && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => onOpenAddSpForSource(source)}
+                            title={`Tambah SP di bawah ${source.activityName}`}
+                            className="h-8 inline-flex items-center gap-1 px-2.5 text-xs font-bold text-[#1D4ED8] bg-[#EFF6FF] border border-[#BFDBFE] hover:bg-[#DBEAFE] rounded-lg cursor-pointer whitespace-nowrap"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            SP
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onOpenAdjustSource(source)}
+                            title="Top Up / Top Down / Transfer Budget Source"
+                            className="h-8 inline-flex items-center gap-1 px-2.5 text-xs font-semibold text-[#334155] border border-[#DCE3EC] bg-white hover:bg-[#F4F6FA] rounded-lg cursor-pointer whitespace-nowrap"
+                          >
+                            <ArrowRightLeft className="w-3.5 h-3.5" />
+                            Mutasi
+                          </button>
+                        </>
+                      )}
                       <button
                         type="button"
                         onClick={() => setDetailKey(row.key)}
@@ -770,42 +780,43 @@ export function IntegratedBudgetWorkspace({
                       >
                         <History className="w-4 h-4" />
                       </button>
-                      {confirmDeleteKey === srcDelKey ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (row.spRows.length > 0) {
-                              setBlockedMsg(
-                                `"${source.activityName}" masih memiliki ${row.spRows.length} SP terhubung.`
-                              );
+                      {!readOnly &&
+                        (confirmDeleteKey === srcDelKey ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (row.spRows.length > 0) {
+                                setBlockedMsg(
+                                  `"${source.activityName}" masih memiliki ${row.spRows.length} SP terhubung.`
+                                );
+                                setConfirmDeleteKey(null);
+                                return;
+                              }
+                              onDeleteSource(source);
                               setConfirmDeleteKey(null);
-                              return;
-                            }
-                            onDeleteSource(source);
-                            setConfirmDeleteKey(null);
-                          }}
-                          className="h-8 px-2.5 text-xs font-bold text-white bg-[#E11D48] rounded-lg cursor-pointer"
-                        >
-                          Ya
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (row.spRows.length > 0) {
-                              setBlockedMsg(
-                                `"${source.activityName}" masih memiliki ${row.spRows.length} SP terhubung.`
-                              );
-                              return;
-                            }
-                            setConfirmDeleteKey(srcDelKey);
-                          }}
-                          aria-label={`Hapus ${source.activityName}`}
-                          className="h-8 w-8 inline-flex items-center justify-center text-[#94A3B8] hover:text-[#E11D48] hover:bg-rose-50 rounded-lg cursor-pointer"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      )}
+                            }}
+                            className="h-8 px-2.5 text-xs font-bold text-white bg-[#E11D48] rounded-lg cursor-pointer"
+                          >
+                            Ya
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (row.spRows.length > 0) {
+                                setBlockedMsg(
+                                  `"${source.activityName}" masih memiliki ${row.spRows.length} SP terhubung.`
+                                );
+                                return;
+                              }
+                              setConfirmDeleteKey(srcDelKey);
+                            }}
+                            aria-label={`Hapus ${source.activityName}`}
+                            className="h-8 w-8 inline-flex items-center justify-center text-[#94A3B8] hover:text-[#E11D48] hover:bg-rose-50 rounded-lg cursor-pointer"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        ))}
                     </div>
                   </div>
 
@@ -815,14 +826,16 @@ export function IntegratedBudgetWorkspace({
                       {row.spRows.length === 0 ? (
                         <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg border border-dashed border-[#CBD5E1] bg-white text-xs text-[#64748B]">
                           <span>Belum ada SP yang naik dari Budget Approval ini.</span>
-                          <button
-                            type="button"
-                            onClick={() => onOpenAddSpForSource(source)}
-                            className="inline-flex items-center gap-1 font-semibold text-[#2B5B8C] hover:underline cursor-pointer whitespace-nowrap"
-                          >
-                            <Plus className="w-3.5 h-3.5" />
-                            Tambah SP
-                          </button>
+                          {!readOnly && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenAddSpForSource(source)}
+                              className="inline-flex items-center gap-1 font-semibold text-[#2B5B8C] hover:underline cursor-pointer whitespace-nowrap"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                              Tambah SP
+                            </button>
+                          )}
                         </div>
                       ) : (
                         row.spRows.map((sr) => {
@@ -943,38 +956,46 @@ export function IntegratedBudgetWorkspace({
 
                                 {/* SP Actions */}
                                 <div className="flex flex-wrap items-center justify-end gap-1.5 pl-6 xl:pl-0 shrink-0">
-                                  <select
-                                    aria-label={`Status SP ${sp.activityName}`}
-                                    value={sp.status}
-                                    onChange={(e) =>
-                                      onQuickSpStatus(sp, e.target.value as BudgetStatus)
-                                    }
-                                    className="h-8 text-xs font-semibold border border-[#DCE3EC] rounded-lg px-2 bg-white text-[#0F172A] cursor-pointer"
-                                  >
-                                    {(Object.keys(STATUS_LABELS) as BudgetStatus[]).map((st) => (
-                                      <option key={st} value={st}>
-                                        {STATUS_LABELS[st]}
-                                      </option>
-                                    ))}
-                                  </select>
-                                  <button
-                                    type="button"
-                                    onClick={() => onOpenAddQuotation(sp)}
-                                    title={`Tambah Activity (Aktual) di dalam ${sp.activityName}`}
-                                    className="h-8 inline-flex items-center gap-1 px-2.5 text-xs font-bold text-[#6D28D9] bg-[#F5F3FF] border border-[#DDD6FE] hover:bg-[#EDE9FE] rounded-lg cursor-pointer whitespace-nowrap"
-                                  >
-                                    <Plus className="w-3.5 h-3.5" />
-                                    Activity
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => onOpenReviseSp(sp)}
-                                    title="Revisi / Top Up / Top Down SP"
-                                    aria-label={`Revisi SP ${sp.activityName}`}
-                                    className="h-8 w-8 inline-flex items-center justify-center text-[#475569] hover:text-[#1D4ED8] hover:bg-[#EFF6FF] rounded-lg cursor-pointer"
-                                  >
-                                    <PencilLine className="w-4 h-4" />
-                                  </button>
+                                  {readOnly ? (
+                                    <span className="h-8 inline-flex items-center px-2.5 text-xs font-semibold text-[#475569] bg-[#F8FAFC] border border-[#E2E8F0] rounded-lg whitespace-nowrap">
+                                      {STATUS_LABELS[sp.status]}
+                                    </span>
+                                  ) : (
+                                    <>
+                                      <select
+                                        aria-label={`Status SP ${sp.activityName}`}
+                                        value={sp.status}
+                                        onChange={(e) =>
+                                          onQuickSpStatus(sp, e.target.value as BudgetStatus)
+                                        }
+                                        className="h-8 text-xs font-semibold border border-[#DCE3EC] rounded-lg px-2 bg-white text-[#0F172A] cursor-pointer"
+                                      >
+                                        {(Object.keys(STATUS_LABELS) as BudgetStatus[]).map((st) => (
+                                          <option key={st} value={st}>
+                                            {STATUS_LABELS[st]}
+                                          </option>
+                                        ))}
+                                      </select>
+                                      <button
+                                        type="button"
+                                        onClick={() => onOpenAddQuotation(sp)}
+                                        title={`Tambah Activity (Aktual) di dalam ${sp.activityName}`}
+                                        className="h-8 inline-flex items-center gap-1 px-2.5 text-xs font-bold text-[#6D28D9] bg-[#F5F3FF] border border-[#DDD6FE] hover:bg-[#EDE9FE] rounded-lg cursor-pointer whitespace-nowrap"
+                                      >
+                                        <Plus className="w-3.5 h-3.5" />
+                                        Activity
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => onOpenReviseSp(sp)}
+                                        title="Revisi / Top Up / Top Down SP"
+                                        aria-label={`Revisi SP ${sp.activityName}`}
+                                        className="h-8 w-8 inline-flex items-center justify-center text-[#475569] hover:text-[#1D4ED8] hover:bg-[#EFF6FF] rounded-lg cursor-pointer"
+                                      >
+                                        <PencilLine className="w-4 h-4" />
+                                      </button>
+                                    </>
+                                  )}
                                   <button
                                     type="button"
                                     onClick={() => onOpenSpHistory(sp)}
@@ -984,27 +1005,28 @@ export function IntegratedBudgetWorkspace({
                                   >
                                     <History className="w-4 h-4" />
                                   </button>
-                                  {confirmDeleteKey === spDelKey ? (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        onDeleteSp(sp);
-                                        setConfirmDeleteKey(null);
-                                      }}
-                                      className="h-8 px-2.5 text-xs font-bold text-white bg-[#E11D48] rounded-lg cursor-pointer"
-                                    >
-                                      Ya
-                                    </button>
-                                  ) : (
-                                    <button
-                                      type="button"
-                                      onClick={() => setConfirmDeleteKey(spDelKey)}
-                                      aria-label={`Hapus SP ${sp.activityName}`}
-                                      className="h-8 w-8 inline-flex items-center justify-center text-[#94A3B8] hover:text-[#E11D48] hover:bg-rose-50 rounded-lg cursor-pointer"
-                                    >
-                                      <Trash2 className="w-4 h-4" />
-                                    </button>
-                                  )}
+                                  {!readOnly &&
+                                    (confirmDeleteKey === spDelKey ? (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          onDeleteSp(sp);
+                                          setConfirmDeleteKey(null);
+                                        }}
+                                        className="h-8 px-2.5 text-xs font-bold text-white bg-[#E11D48] rounded-lg cursor-pointer"
+                                      >
+                                        Ya
+                                      </button>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmDeleteKey(spDelKey)}
+                                        aria-label={`Hapus SP ${sp.activityName}`}
+                                        className="h-8 w-8 inline-flex items-center justify-center text-[#94A3B8] hover:text-[#E11D48] hover:bg-rose-50 rounded-lg cursor-pointer"
+                                      >
+                                        <Trash2 className="w-4 h-4" />
+                                      </button>
+                                    ))}
                                 </div>
                               </div>
 
@@ -1014,14 +1036,16 @@ export function IntegratedBudgetWorkspace({
                                   {sr.actualItems.length === 0 ? (
                                     <div className="px-4 py-3 flex items-center justify-between gap-2 text-xs text-[#64748B]">
                                       <span>Belum ada activity aktual pada SP ini.</span>
-                                      <button
-                                        type="button"
-                                        onClick={() => onOpenAddQuotation(sp)}
-                                        className="inline-flex items-center gap-1 font-bold text-[#6D28D9] hover:underline cursor-pointer"
-                                      >
-                                        <Plus className="w-3.5 h-3.5" />
-                                        Tambah Activity
-                                      </button>
+                                      {!readOnly && (
+                                        <button
+                                          type="button"
+                                          onClick={() => onOpenAddQuotation(sp)}
+                                          className="inline-flex items-center gap-1 font-bold text-[#6D28D9] hover:underline cursor-pointer"
+                                        >
+                                          <Plus className="w-3.5 h-3.5" />
+                                          Tambah Activity
+                                        </button>
+                                      )}
                                     </div>
                                   ) : (
                                     <div className="overflow-x-auto">
@@ -1041,9 +1065,11 @@ export function IntegratedBudgetWorkspace({
                                             <th className="py-2 px-2.5 text-left whitespace-nowrap">
                                               Status
                                             </th>
-                                            <th className="py-2 px-3.5 text-right whitespace-nowrap">
-                                              Aksi
-                                            </th>
+                                            {!readOnly && (
+                                              <th className="py-2 px-3.5 text-right whitespace-nowrap">
+                                                Aksi
+                                              </th>
+                                            )}
                                           </tr>
                                         </thead>
                                         <tbody className="divide-y divide-[#EEF2F6]">
@@ -1070,60 +1096,70 @@ export function IntegratedBudgetWorkspace({
                                                   {formatRupiah(item.amount)}
                                                 </td>
                                                 <td className="py-2.5 px-2.5 whitespace-nowrap">
-                                                  <select
-                                                    aria-label={`Status activity ${item.activityName}`}
-                                                    value={item.status}
-                                                    onChange={(e) =>
-                                                      onQuickQuotationStatus(
-                                                        item,
-                                                        e.target.value as BudgetStatus
-                                                      )
-                                                    }
-                                                    className="h-7 text-xs font-medium border border-[#DCE3EC] rounded-md px-2 bg-white text-[#0F172A] cursor-pointer"
-                                                  >
-                                                    {(
-                                                      Object.keys(STATUS_LABELS) as BudgetStatus[]
-                                                    ).map((st) => (
-                                                      <option key={st} value={st}>
-                                                        {STATUS_LABELS[st]}
-                                                      </option>
-                                                    ))}
-                                                  </select>
-                                                </td>
-                                                <td className="py-2.5 px-3.5 text-right whitespace-nowrap">
-                                                  <div className="inline-flex items-center gap-1">
-                                                    <button
-                                                      type="button"
-                                                      onClick={() =>
-                                                        onOpenReviseQuotation(item, sp)
+                                                  {readOnly ? (
+                                                    <span className="text-xs font-semibold text-[#475569]">
+                                                      {STATUS_LABELS[item.status]}
+                                                    </span>
+                                                  ) : (
+                                                    <select
+                                                      aria-label={`Status activity ${item.activityName}`}
+                                                      value={item.status}
+                                                      onChange={(e) =>
+                                                        onQuickQuotationStatus(
+                                                          item,
+                                                          e.target.value as BudgetStatus
+                                                        )
                                                       }
-                                                      className="px-2.5 py-1 text-xs font-bold text-[#6D28D9] hover:bg-[#F5F3FF] rounded-md cursor-pointer"
+                                                      className="h-7 text-xs font-medium border border-[#DCE3EC] rounded-md px-2 bg-white text-[#0F172A] cursor-pointer"
                                                     >
-                                                      Revisi
-                                                    </button>
-                                                    {confirmDeleteKey === qDelKey ? (
-                                                      <button
-                                                        type="button"
-                                                        onClick={() => {
-                                                          onDeleteQuotation(item, sp);
-                                                          setConfirmDeleteKey(null);
-                                                        }}
-                                                        className="px-2 py-1 text-xs font-bold text-white bg-[#E11D48] rounded-md cursor-pointer"
-                                                      >
-                                                        Ya
-                                                      </button>
-                                                    ) : (
-                                                      <button
-                                                        type="button"
-                                                        onClick={() => setConfirmDeleteKey(qDelKey)}
-                                                        aria-label={`Hapus activity ${item.activityName}`}
-                                                        className="p-1 text-[#94A3B8] hover:text-[#E11D48] rounded cursor-pointer"
-                                                      >
-                                                        <Trash2 className="w-4 h-4" />
-                                                      </button>
-                                                    )}
-                                                  </div>
+                                                      {(
+                                                        Object.keys(STATUS_LABELS) as BudgetStatus[]
+                                                      ).map((st) => (
+                                                        <option key={st} value={st}>
+                                                          {STATUS_LABELS[st]}
+                                                        </option>
+                                                      ))}
+                                                    </select>
+                                                  )}
                                                 </td>
+                                                {!readOnly && (
+                                                  <td className="py-2.5 px-3.5 text-right whitespace-nowrap">
+                                                    <div className="inline-flex items-center gap-1">
+                                                      <button
+                                                        type="button"
+                                                        onClick={() =>
+                                                          onOpenReviseQuotation(item, sp)
+                                                        }
+                                                        className="px-2.5 py-1 text-xs font-bold text-[#6D28D9] hover:bg-[#F5F3FF] rounded-md cursor-pointer"
+                                                      >
+                                                        Revisi
+                                                      </button>
+                                                      {confirmDeleteKey === qDelKey ? (
+                                                        <button
+                                                          type="button"
+                                                          onClick={() => {
+                                                            onDeleteQuotation(item, sp);
+                                                            setConfirmDeleteKey(null);
+                                                          }}
+                                                          className="px-2 py-1 text-xs font-bold text-white bg-[#E11D48] rounded-md cursor-pointer"
+                                                        >
+                                                          Ya
+                                                        </button>
+                                                      ) : (
+                                                        <button
+                                                          type="button"
+                                                          onClick={() =>
+                                                            setConfirmDeleteKey(qDelKey)
+                                                          }
+                                                          aria-label={`Hapus activity ${item.activityName}`}
+                                                          className="p-1 text-[#94A3B8] hover:text-[#E11D48] rounded cursor-pointer"
+                                                        >
+                                                          <Trash2 className="w-3.5 h-3.5" />
+                                                        </button>
+                                                      )}
+                                                    </div>
+                                                  </td>
+                                                )}
                                               </tr>
                                             );
                                           })}
@@ -1174,13 +1210,15 @@ export function IntegratedBudgetWorkspace({
                         <span className="font-semibold text-[#2B5B8C]">
                           {formatRupiahCompact(sr.sp.spAmount)}
                         </span>
-                        <button
-                          type="button"
-                          onClick={() => onOpenReviseSp(sr.sp)}
-                          className="px-2.5 py-1 text-[11px] font-semibold text-[#9A5B1E] bg-[#FEF4E8] border border-[#F0D2AE] hover:bg-[#FCE8D0] rounded-md cursor-pointer"
-                        >
-                          Hubungkan
-                        </button>
+                        {!readOnly && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenReviseSp(sr.sp)}
+                            className="px-2.5 py-1 text-[11px] font-semibold text-[#9A5B1E] bg-[#FEF4E8] border border-[#F0D2AE] hover:bg-[#FCE8D0] rounded-md cursor-pointer"
+                          >
+                            Hubungkan
+                          </button>
+                        )}
                       </div>
                     </div>
                   );
@@ -1275,7 +1313,7 @@ export function IntegratedBudgetWorkspace({
                   <div className="text-sm font-bold text-[#334155]">
                     Daftar SP &amp; Activity ({detailRow.spRows.length} SP)
                   </div>
-                  {detailRow.source && (
+                  {!readOnly && detailRow.source && (
                     <button
                       type="button"
                       onClick={() => {
@@ -1330,16 +1368,18 @@ export function IntegratedBudgetWorkspace({
                               dari {formatRupiah(sr.sp.spAmount)}
                             </div>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setDetailKey(null);
-                              onOpenAddQuotation(sr.sp);
-                            }}
-                            className="px-2.5 py-1.5 text-xs font-bold text-[#6D28D9] bg-[#F5F3FF] hover:bg-[#EDE9FE] rounded-md cursor-pointer"
-                          >
-                            + Activity
-                          </button>
+                          {!readOnly && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDetailKey(null);
+                                onOpenAddQuotation(sr.sp);
+                              }}
+                              className="px-2.5 py-1.5 text-xs font-bold text-[#6D28D9] bg-[#F5F3FF] hover:bg-[#EDE9FE] rounded-md cursor-pointer"
+                            >
+                              + Activity
+                            </button>
+                          )}
                         </div>
                       </div>
                       {sr.actualItems.length > 0 && (
@@ -1376,17 +1416,19 @@ export function IntegratedBudgetWorkspace({
                     <div className="text-sm font-bold text-[#334155]">
                       Riwayat Mutasi Source ({detailMovements.length})
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const src = detailRow.source!;
-                        setDetailKey(null);
-                        onOpenAdjustSource(src);
-                      }}
-                      className="text-xs font-bold text-[#0D9488] hover:underline cursor-pointer"
-                    >
-                      + Mutasi Baru
-                    </button>
+                    {!readOnly && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const src = detailRow.source!;
+                          setDetailKey(null);
+                          onOpenAdjustSource(src);
+                        }}
+                        className="text-xs font-bold text-[#0D9488] hover:underline cursor-pointer"
+                      >
+                        + Mutasi Baru
+                      </button>
+                    )}
                   </div>
                   <div className="space-y-2">
                     {detailMovements.map((mov) => {

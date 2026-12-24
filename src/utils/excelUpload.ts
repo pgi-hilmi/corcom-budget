@@ -2650,3 +2650,868 @@ export async function downloadRoundTripBphExcel(params: {
   triggerExcelDownload(buffer, filename);
   return filename;
 }
+
+/* --------------------- 5. UNIFIED 1-FILE 4-SHEET WORKBOOK (Budget Approval + SP + Actual + BPH) --------------------- */
+
+export const UNIFIED_SHEET_NAMES = {
+  SOURCE: 'Budget Approval',
+  SP: 'SP',
+  QUOTATION: 'Actual',
+  BPH: 'BPH',
+} as const;
+
+export interface UnifiedSheetParseResult {
+  mode: ExcelUploadMode;
+  sheetName: string;
+  found: boolean;
+  rows: ExcelParsedRow[];
+  missingColumns: string[];
+  createCount: number;
+  updateCount: number;
+  unchangedCount: number;
+  errorCount: number;
+  impact: UploadImpactReport | null;
+}
+
+export interface UnifiedExcelParseResult {
+  detectedSheetNames: string[];
+  sheets: Record<ExcelUploadMode, UnifiedSheetParseResult>;
+  totalCreate: number;
+  totalUpdate: number;
+  totalUnchanged: number;
+  totalErrors: number;
+  totalActionable: number;
+  combinedWarnings: UploadImpactWarning[];
+  requiresCheckSp: boolean;
+  requiresCheckAktual: boolean;
+}
+
+function extractSheetHeaderAndRows(sheet: ExcelJS.Worksheet): {
+  headerRow: string[];
+  dataRows: Array<{ rowNumber: number; values: unknown[] }>;
+} {
+  let headerRowIdx = 1;
+  let headerRow: string[] = [];
+  for (let r = 1; r <= Math.min(sheet.rowCount, 8); r++) {
+    const row = sheet.getRow(r);
+    const values: string[] = [];
+    for (let c = 1; c <= row.cellCount; c++) {
+      values.push(cellToString(row.getCell(c).value));
+    }
+    const distinctNonEmpty = new Set(values.filter(Boolean)).size;
+    if (distinctNonEmpty >= 3) {
+      headerRowIdx = r;
+      headerRow = values;
+      break;
+    }
+  }
+
+  const dataRows: Array<{ rowNumber: number; values: unknown[] }> = [];
+  for (let r = headerRowIdx + 1; r <= sheet.rowCount; r++) {
+    const row = sheet.getRow(r);
+    const values: unknown[] = [];
+    for (let c = 1; c <= headerRow.length; c++) {
+      values.push(row.getCell(c).value);
+    }
+    dataRows.push({ rowNumber: r, values });
+  }
+  return { headerRow, dataRows };
+}
+
+function classifySheetModeByName(name: string): ExcelUploadMode | null {
+  const norm = name.trim().toLowerCase().replace(/[\s_-]+/g, ' ');
+  if (!norm) return null;
+  if (norm.startsWith('daftar ')) return null; // ignore helper reference tabs from legacy templates
+  if (
+    norm === 'budget approval' ||
+    norm === 'budget source' ||
+    norm === 'source budget' ||
+    norm === 'source' ||
+    norm.includes('budget approval') ||
+    norm.includes('budget source') ||
+    norm.includes('source budget')
+  ) {
+    return 'SOURCE';
+  }
+  if (norm === 'sp' || norm === 'data sp' || norm === 'daftar sp') {
+    return 'SP';
+  }
+  if (
+    norm === 'actual' ||
+    norm === 'aktual' ||
+    norm === 'data actual' ||
+    norm === 'data aktual' ||
+    norm === 'aktual sp' ||
+    norm === 'quotation'
+  ) {
+    return 'QUOTATION';
+  }
+  if (norm === 'bph' || norm === 'data bph' || norm.includes('bph')) {
+    return 'BPH';
+  }
+  return null;
+}
+
+function classifySheetModeByHeaders(headerRow: string[]): ExcelUploadMode | null {
+  const normSet = new Set(headerRow.map((h) => h.trim().toLowerCase()));
+  const joined = Array.from(normSet).join(' | ');
+  if (joined.includes('basic price') || joined.includes('tarif pph') || joined.includes('cogs')) {
+    return 'BPH';
+  }
+  if (joined.includes('no quotation') || joined.includes('isi perintilan') || joined.includes('amount sebelumnya')) {
+    return 'QUOTATION';
+  }
+  if (joined.includes('first plan') || joined.includes('approved saat ini') || joined.includes('pindah keluar')) {
+    return 'SOURCE';
+  }
+  if (joined.includes('no sp') && (joined.includes('nominal sp') || joined.includes('sp final') || joined.includes('top up'))) {
+    return 'SP';
+  }
+  return null;
+}
+
+/**
+ * Builds 1 unified Excel workbook containing all 4 round-trip data sheets:
+ * 1. Budget Approval
+ * 2. SP (dropdown linked directly to Budget Approval)
+ * 3. Actual (dropdown linked directly to SP)
+ * 4. BPH (10-column multi-recipient/product format)
+ *
+ * The exact same file can be downloaded, edited freely, and re-uploaded cleanly.
+ */
+export async function buildUnifiedDataWorkbook(params: {
+  fiscalYear: number;
+  existingSources: BudgetSource[];
+  existingSpEntries: BudgetEntry[];
+  existingQuotations: QuotationItem[];
+  existingBphEntries: BudgetEntry[];
+  existingBphItems?: BphLineItem[];
+}): Promise<ExcelJS.Workbook> {
+  const {
+    fiscalYear,
+    existingSources,
+    existingSpEntries,
+    existingQuotations,
+    existingBphEntries,
+    existingBphItems = [],
+  } = params;
+
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'PGI Budget Monitor';
+  wb.created = new Date();
+
+  const sourceById = new Map(existingSources.map((s) => [s.id, s]));
+  const spById = new Map(existingSpEntries.map((s) => [s.id, s]));
+
+  const fySources = existingSources
+    .filter((s) => s.fiscalYear === fiscalYear)
+    .sort((a, b) => a.quarter - b.quarter || a.code.localeCompare(b.code));
+  const fySp = existingSpEntries
+    .filter((e) => e.entryType === 'STANDARD' && e.fiscalYear === fiscalYear)
+    .sort((a, b) => a.transactionDate.localeCompare(b.transactionDate));
+  const fyQtn = existingQuotations
+    .filter((q) => (spById.get(q.spId)?.fiscalYear ?? q.fiscalYear) === fiscalYear)
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const fyBph = existingBphEntries
+    .filter((e) => e.entryType === 'BPH' && e.fiscalYear === fiscalYear)
+    .sort((a, b) => a.transactionDate.localeCompare(b.transactionDate));
+
+  /* ---------- SHEET 1: Budget Approval ---------- */
+  const srcSheet = wb.addWorksheet(UNIFIED_SHEET_NAMES.SOURCE, {
+    views: [{ state: 'frozen', ySplit: 4 }],
+  });
+  srcSheet.mergeCells('A1:M1');
+  const srcTitle = srcSheet.getCell('A1');
+  srcTitle.value = `SHEET 1 · BUDGET APPROVAL / SOURCE BUDGET — FY${fiscalYear}`;
+  srcTitle.font = { name: 'Calibri', size: 14, bold: true, color: { argb: 'FF172033' } };
+  srcTitle.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEAF6F2' } };
+  srcTitle.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
+  srcSheet.getRow(1).height = 28;
+
+  srcSheet.mergeCells('A2:M2');
+  const srcGuide = srcSheet.getCell('A2');
+  srcGuide.value =
+    'Isi daftar Budget Approval per Quarter (Q1–Q4). Sheet SP otomatis membaca Kode Source & Nama Activity dari sheet ini. Format upload dan download 100% sama.';
+  srcGuide.font = { name: 'Calibri', size: 10, italic: true, color: { argb: 'FF334155' } };
+  srcGuide.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF4F6FA' } };
+  srcGuide.alignment = { vertical: 'middle', horizontal: 'left', indent: 1, wrapText: true };
+  srcSheet.getRow(2).height = 24;
+  srcSheet.addRow([]);
+
+  const srcHdr = srcSheet.addRow([
+    'No',
+    'Kode Source',
+    'Quarter',
+    'Kelompok (Opsional)',
+    'Nama Activity',
+    'First Plan',
+    'Approved Saat Ini',
+    'Tambah (+)',
+    'Kurangi (-)',
+    'Pindah Keluar (-)',
+    'Approved Final',
+    'Tujuan Pindah / Alasan Perubahan',
+    'Catatan',
+  ]);
+  styleHeaderRow(srcHdr, 'FF0F766E');
+
+  fySources.forEach((src, idx) => {
+    const rowNum = 5 + idx;
+    const r = srcSheet.addRow([
+      idx + 1,
+      src.code,
+      `Q${src.quarter}`,
+      normalizeSourceCategory(src.sourceCategory),
+      src.activityName,
+      src.firstPlanAmount,
+      src.currentAmount,
+      0,
+      0,
+      0,
+      { formula: `G${rowNum}+H${rowNum}-I${rowNum}-J${rowNum}`, result: src.currentAmount },
+      '',
+      src.notes,
+    ]);
+    styleBodyRow(r, idx % 2 === 1);
+    r.getCell(1).alignment = { vertical: 'middle', horizontal: 'center' };
+    r.getCell(3).alignment = { vertical: 'middle', horizontal: 'center' };
+    r.getCell(4).alignment = { vertical: 'middle', horizontal: 'center' };
+    r.getCell(8).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEAF6F2' } };
+    r.getCell(9).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFDEEEF' } };
+    r.getCell(10).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEF4E8' } };
+    r.getCell(11).font = { name: 'Calibri', size: 10.5, bold: true, color: { argb: 'FF172033' } };
+    for (const c of [6, 7, 8, 9, 10, 11]) {
+      r.getCell(c).numFmt = '"Rp "#,##0;-"Rp "#,##0;"0"';
+      r.getCell(c).alignment = { vertical: 'middle', horizontal: 'right' };
+    }
+  });
+
+  srcSheet.columns = [
+    { width: 6 },
+    { width: 16 },
+    { width: 10 },
+    { width: 18 },
+    { width: 34 },
+    { width: 18 },
+    { width: 18 },
+    { width: 15 },
+    { width: 15 },
+    { width: 17 },
+    { width: 18 },
+    { width: 30 },
+    { width: 26 },
+  ];
+
+  const maxSrcValRow = Math.max(80, 5 + fySources.length + 30);
+  for (let r = 5; r <= maxSrcValRow; r++) {
+    srcSheet.getCell(`C${r}`).dataValidation = {
+      type: 'list',
+      allowBlank: true,
+      formulae: ['"Q1,Q2,Q3,Q4"'],
+    };
+  }
+
+  /* ---------- SHEET 2: SP ---------- */
+  const spSheet = wb.addWorksheet(UNIFIED_SHEET_NAMES.SP, {
+    views: [{ state: 'frozen', ySplit: 4 }],
+  });
+  spSheet.mergeCells('A1:P1');
+  const spTitle = spSheet.getCell('A1');
+  spTitle.value = `SHEET 2 · DATA SP (SAP) — FY${fiscalYear}`;
+  spTitle.font = { name: 'Calibri', size: 14, bold: true, color: { argb: 'FF172033' } };
+  spTitle.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEBF2F9' } };
+  spTitle.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
+  spSheet.getRow(1).height = 28;
+
+  spSheet.mergeCells('A2:P2');
+  const spGuide = spSheet.getCell('A2');
+  spGuide.value =
+    'Wajib memilih Kode Source / Nama Source Budget dari sheet "Budget Approval". Kolom Top Up (+) & Top Down (-) terpisah; jika nominal SP berubah, posisi bulan create date awal otomatis dipertahankan.';
+  spGuide.font = { name: 'Calibri', size: 10, italic: true, color: { argb: 'FF334155' } };
+  spGuide.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF4F6FA' } };
+  spGuide.alignment = { vertical: 'middle', horizontal: 'left', indent: 1, wrapText: true };
+  spSheet.getRow(2).height = 26;
+  spSheet.addRow([]);
+
+  const spHdr = spSheet.addRow([
+    'No',
+    'No SP',
+    'Kode Source',
+    'Nama Source Budget',
+    'Tanggal Pembuatan SP',
+    'Nama Activity',
+    'Budget Period Mulai',
+    'Budget Period Sampai',
+    'Nominal SP Awal',
+    'Top Up (+)',
+    'Top Down (-)',
+    'SP Final',
+    'Quarter Efektif',
+    'Catatan Koreksi Quarter',
+    'Alasan Top Up / Top Down',
+    'Catatan',
+  ]);
+  styleHeaderRow(spHdr, 'FF1D4ED8');
+
+  fySp.forEach((sp, idx) => {
+    const rowNum = 5 + idx;
+    const qInfo = resolveSpEffectiveQuarter(sp);
+    const src = sp.budgetSourceId ? sourceById.get(sp.budgetSourceId) : undefined;
+    const r = spSheet.addRow([
+      idx + 1,
+      sp.spNumber,
+      src?.code ?? '',
+      src?.activityName ?? '',
+      sp.transactionDate,
+      sp.activityName,
+      sp.budgetPeriodStart,
+      sp.budgetPeriodEnd,
+      sp.spAmount,
+      0,
+      0,
+      { formula: `I${rowNum}+J${rowNum}-K${rowNum}`, result: sp.spAmount },
+      qInfo.quarterLabel,
+      sp.quarterNote || qInfo.quarterNote || '',
+      '',
+      sp.notes,
+    ]);
+    styleBodyRow(r, idx % 2 === 1);
+    r.getCell(1).alignment = { vertical: 'middle', horizontal: 'center' };
+    r.getCell(5).alignment = { vertical: 'middle', horizontal: 'center' };
+    r.getCell(7).alignment = { vertical: 'middle', horizontal: 'center' };
+    r.getCell(8).alignment = { vertical: 'middle', horizontal: 'center' };
+    r.getCell(10).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEAF6F2' } };
+    r.getCell(11).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFDEEEF' } };
+    r.getCell(12).font = { name: 'Calibri', size: 10.5, bold: true, color: { argb: 'FF172033' } };
+    r.getCell(13).alignment = { vertical: 'middle', horizontal: 'center' };
+    for (const c of [9, 10, 11, 12]) {
+      r.getCell(c).numFmt = '"Rp "#,##0;-"Rp "#,##0;"0"';
+      r.getCell(c).alignment = { vertical: 'middle', horizontal: 'right' };
+    }
+  });
+
+  spSheet.columns = [
+    { width: 6 },
+    { width: 16 },
+    { width: 15 },
+    { width: 30 },
+    { width: 19 },
+    { width: 34 },
+    { width: 18 },
+    { width: 18 },
+    { width: 18 },
+    { width: 16 },
+    { width: 16 },
+    { width: 18 },
+    { width: 14 },
+    { width: 38 },
+    { width: 26 },
+    { width: 28 },
+  ];
+
+  const maxSpValRow = Math.max(80, 5 + fySp.length + 30);
+  const srcRefEnd = Math.max(50, 5 + fySources.length + 30);
+  for (let r = 5; r <= maxSpValRow; r++) {
+    spSheet.getCell(`C${r}`).dataValidation = {
+      type: 'list',
+      allowBlank: true,
+      formulae: [`'${UNIFIED_SHEET_NAMES.SOURCE}'!$B$5:$B$${srcRefEnd}`],
+    };
+    spSheet.getCell(`D${r}`).dataValidation = {
+      type: 'list',
+      allowBlank: true,
+      formulae: [`'${UNIFIED_SHEET_NAMES.SOURCE}'!$E$5:$E$${srcRefEnd}`],
+    };
+  }
+
+  /* ---------- SHEET 3: Actual ---------- */
+  const actSheet = wb.addWorksheet(UNIFIED_SHEET_NAMES.QUOTATION, {
+    views: [{ state: 'frozen', ySplit: 4 }],
+  });
+  actSheet.mergeCells('A1:M1');
+  const actTitle = actSheet.getCell('A1');
+  actTitle.value = `SHEET 3 · DATA ACTUAL (QUOTATION / PO / INVOICE) — FY${fiscalYear}`;
+  actTitle.font = { name: 'Calibri', size: 14, bold: true, color: { argb: 'FF172033' } };
+  actTitle.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF3EEFF' } };
+  actTitle.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
+  actSheet.getRow(1).height = 28;
+
+  actSheet.mergeCells('A2:M2');
+  const actGuide = actSheet.getCell('A2');
+  actGuide.value =
+    'Wajib memilih No SP / Nama SP dari sheet "SP". Isi "Amount Revisi (Baru)" hanya jika nominal berubah. Format upload dan download 100% sama.';
+  actGuide.font = { name: 'Calibri', size: 10, italic: true, color: { argb: 'FF334155' } };
+  actGuide.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF4F6FA' } };
+  actGuide.alignment = { vertical: 'middle', horizontal: 'left', indent: 1, wrapText: true };
+  actSheet.getRow(2).height = 22;
+  actSheet.addRow([]);
+
+  const actHdr = actSheet.addRow([
+    'No',
+    'No SP',
+    'Nama SP',
+    'No Quotation',
+    'No PO',
+    'No E-Approval',
+    'Isi Perintilan / Activity',
+    'Vendor',
+    'Amount Sebelumnya',
+    'Amount Revisi (Baru)',
+    'Status',
+    'Alasan Revisi',
+    'Catatan',
+  ]);
+  styleHeaderRow(actHdr, 'FF6D28D9');
+
+  fyQtn.forEach((q, idx) => {
+    const sp = spById.get(q.spId);
+    const r = actSheet.addRow([
+      idx + 1,
+      sp?.spNumber ?? '',
+      sp?.activityName ?? '',
+      q.quotationNumber,
+      q.poNumber,
+      q.eApprovalNumber,
+      q.activityName,
+      q.vendor,
+      q.amount,
+      null,
+      STATUS_LABELS[q.status],
+      '',
+      q.notes,
+    ]);
+    styleBodyRow(r, idx % 2 === 1);
+    r.getCell(1).alignment = { vertical: 'middle', horizontal: 'center' };
+    r.getCell(10).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEF4E8' } };
+    r.getCell(9).numFmt = '"Rp "#,##0;-"Rp "#,##0;"0"';
+    r.getCell(10).numFmt = '"Rp "#,##0;-"Rp "#,##0;"0"';
+    r.getCell(9).alignment = { vertical: 'middle', horizontal: 'right' };
+    r.getCell(10).alignment = { vertical: 'middle', horizontal: 'right' };
+    r.getCell(11).alignment = { vertical: 'middle', horizontal: 'center' };
+  });
+
+  actSheet.columns = [
+    { width: 6 },
+    { width: 16 },
+    { width: 26 },
+    { width: 15 },
+    { width: 16 },
+    { width: 18 },
+    { width: 32 },
+    { width: 24 },
+    { width: 18 },
+    { width: 19 },
+    { width: 15 },
+    { width: 24 },
+    { width: 26 },
+  ];
+
+  const maxActValRow = Math.max(80, 5 + fyQtn.length + 30);
+  const spRefEnd = Math.max(50, 5 + fySp.length + 30);
+  const statusList = `"${Object.values(STATUS_LABELS).join(',')}"`;
+  for (let r = 5; r <= maxActValRow; r++) {
+    actSheet.getCell(`B${r}`).dataValidation = {
+      type: 'list',
+      allowBlank: true,
+      formulae: [`'${UNIFIED_SHEET_NAMES.SP}'!$B$5:$B$${spRefEnd}`],
+    };
+    actSheet.getCell(`C${r}`).dataValidation = {
+      type: 'list',
+      allowBlank: true,
+      formulae: [`'${UNIFIED_SHEET_NAMES.SP}'!$F$5:$F$${spRefEnd}`],
+    };
+    actSheet.getCell(`K${r}`).dataValidation = {
+      type: 'list',
+      allowBlank: true,
+      formulae: [statusList],
+    };
+  }
+
+  /* ---------- SHEET 4: BPH (Exact 10 Input Columns) ---------- */
+  const bphSheet = wb.addWorksheet(UNIFIED_SHEET_NAMES.BPH, {
+    views: [{ state: 'frozen', ySplit: 4 }],
+  });
+  bphSheet.mergeCells('A1:J1');
+  const bphTitle = bphSheet.getCell('A1');
+  bphTitle.value = `SHEET 4 · DATA BPH (10 KOLOM · MULTI PRODUK & PENERIMA) — FY${fiscalYear}`;
+  bphTitle.font = { name: 'Calibri', size: 14, bold: true, color: { argb: 'FF172033' } };
+  bphTitle.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEF4E8' } };
+  bphTitle.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
+  bphSheet.getRow(1).height = 28;
+
+  bphSheet.mergeCells('A2:J2');
+  const bphGuide = bphSheet.getCell('A2');
+  bphGuide.value =
+    'Isi 10 kolom input BPH. 1 proses BPH bisa memiliki banyak baris produk & penerima berbeda dengan Nama Event & Tanggal Event yang sama. Gross Up PPh, PPh, dan PPN 11% dihitung otomatis oleh sistem.';
+  bphGuide.font = { name: 'Calibri', size: 10, italic: true, color: { argb: 'FF334155' } };
+  bphGuide.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF4F6FA' } };
+  bphGuide.alignment = { vertical: 'middle', horizontal: 'left', indent: 1, wrapText: true };
+  bphSheet.getRow(2).height = 24;
+  bphSheet.addRow([]);
+
+  const bphHdr = bphSheet.addRow([...BPH_UPLOAD_HEADERS]);
+  styleHeaderRow(bphHdr, 'FFB45309');
+
+  let bphRowIdx = 0;
+  for (const b of fyBph) {
+    const items = getEffectiveBphItems(b, existingBphItems);
+    for (const item of items) {
+      const r = bphSheet.addRow([
+        b.activityName,
+        b.transactionDate,
+        item.recipientName,
+        formatBphIdentityId(item),
+        item.address,
+        item.productName,
+        item.qty,
+        item.cogs,
+        item.basicPrice,
+        item.pphRate,
+      ]);
+      styleBodyRow(r, bphRowIdx % 2 === 1);
+      r.getCell(2).alignment = { vertical: 'middle', horizontal: 'center' };
+      r.getCell(7).alignment = { vertical: 'middle', horizontal: 'center' };
+      r.getCell(10).alignment = { vertical: 'middle', horizontal: 'center' };
+      for (const c of [8, 9]) {
+        r.getCell(c).numFmt = '"Rp "#,##0;-"Rp "#,##0;"0"';
+        r.getCell(c).alignment = { vertical: 'middle', horizontal: 'right' };
+      }
+      bphRowIdx += 1;
+    }
+  }
+
+  bphSheet.columns = [
+    { width: 34 },
+    { width: 15 },
+    { width: 24 },
+    { width: 24 },
+    { width: 34 },
+    { width: 26 },
+    { width: 8 },
+    { width: 18 },
+    { width: 18 },
+    { width: 15 },
+  ];
+
+  return wb;
+}
+
+export async function downloadUnifiedDataExcel(params: {
+  fiscalYear: number;
+  existingSources: BudgetSource[];
+  existingSpEntries: BudgetEntry[];
+  existingQuotations: QuotationItem[];
+  existingBphEntries: BudgetEntry[];
+  existingBphItems?: BphLineItem[];
+}): Promise<string> {
+  const wb = await buildUnifiedDataWorkbook(params);
+  const filename = `Data-PGI-FY${params.fiscalYear}-AllInOne.xlsx`;
+  const buffer = await wb.xlsx.writeBuffer();
+  triggerExcelDownload(buffer, filename);
+  return filename;
+}
+
+/**
+ * Parses a unified 4-sheet Excel workbook (Budget Approval -> SP -> Actual -> BPH)
+ * in strict sequential dependency order so newly added Budget Approvals in Sheet 1
+ * immediately validate SPs in Sheet 2, and newly added SPs in Sheet 2 immediately
+ * validate Actuals in Sheet 3. Also auto-detects legacy single-sheet files.
+ */
+export async function parseUnifiedExcelWorkbook(params: {
+  buffer: ArrayBuffer;
+  existingSources: BudgetSource[];
+  existingSpEntries: BudgetEntry[];
+  existingQuotations: QuotationItem[];
+  existingBphEntries: BudgetEntry[];
+  existingBphItems?: BphLineItem[];
+  fiscalYear: number;
+}): Promise<UnifiedExcelParseResult> {
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(params.buffer);
+
+  const sheetByMode = new Map<ExcelUploadMode, ExcelJS.Worksheet>();
+  const detectedSheetNames: string[] = [];
+
+  for (const ws of wb.worksheets) {
+    detectedSheetNames.push(ws.name);
+    let mode = classifySheetModeByName(ws.name);
+    if (!mode) {
+      const { headerRow } = extractSheetHeaderAndRows(ws);
+      mode = classifySheetModeByHeaders(headerRow);
+    }
+    if (mode && !sheetByMode.has(mode)) {
+      sheetByMode.set(mode, ws);
+    }
+  }
+
+  const makeEmpty = (mode: ExcelUploadMode): UnifiedSheetParseResult => ({
+    mode,
+    sheetName: '',
+    found: false,
+    rows: [],
+    missingColumns: [],
+    createCount: 0,
+    updateCount: 0,
+    unchangedCount: 0,
+    errorCount: 0,
+    impact: null,
+  });
+
+  const sheets: Record<ExcelUploadMode, UnifiedSheetParseResult> = {
+    SOURCE: makeEmpty('SOURCE'),
+    SP: makeEmpty('SP'),
+    QUOTATION: makeEmpty('QUOTATION'),
+    BPH: makeEmpty('BPH'),
+  };
+
+  // 1. Parse Budget Approval (SOURCE) & project newly created/updated sources
+  let projectedSources: BudgetSource[] = [...params.existingSources];
+  const srcWs = sheetByMode.get('SOURCE');
+  if (srcWs) {
+    const { headerRow, dataRows } = extractSheetHeaderAndRows(srcWs);
+    const parsed = parseRawUploadMatrix({
+      mode: 'SOURCE',
+      headerRow,
+      dataRows,
+      existingSources: params.existingSources,
+      existingSpEntries: params.existingSpEntries,
+      existingQuotations: params.existingQuotations,
+      fiscalYear: params.fiscalYear,
+    });
+    const impact = analyzeUploadImpact({
+      mode: 'SOURCE',
+      rows: parsed.rows,
+      existingSources: params.existingSources,
+      existingSpEntries: params.existingSpEntries,
+      existingQuotations: params.existingQuotations,
+      fiscalYear: params.fiscalYear,
+    });
+    sheets.SOURCE = {
+      mode: 'SOURCE',
+      sheetName: srcWs.name,
+      found: true,
+      rows: parsed.rows,
+      missingColumns: parsed.missingColumns,
+      createCount: parsed.rows.filter((r) => r.action === 'CREATE').length,
+      updateCount: parsed.rows.filter((r) => r.action === 'UPDATE').length,
+      unchangedCount: parsed.rows.filter((r) => r.action === 'UNCHANGED').length,
+      errorCount: parsed.rows.filter((r) => r.action === 'ERROR').length,
+      impact,
+    };
+
+    // Project created/updated Budget Sources so Sheet 2 (SP) validates seamlessly
+    const nowIso = new Date().toISOString();
+    for (const row of parsed.rows) {
+      if (row.action === 'UPDATE' && row.matchedId) {
+        projectedSources = projectedSources.map((s) =>
+          s.id === row.matchedId
+            ? {
+                ...s,
+                activityName: row.activityName || s.activityName,
+                sourceCategory: row.sourceCategory ?? s.sourceCategory,
+                quarter: row.quarter ?? s.quarter,
+                currentAmount: row.amount,
+              }
+            : s
+        );
+      } else if (row.action === 'CREATE') {
+        const tempId = `__new_src_${row.rowNumber}`;
+        const code =
+          row.budgetSourceCode ||
+          `SRC-${String(row.rowNumber).padStart(2, '0')}`;
+        projectedSources.push({
+          id: tempId,
+          ownerId: 'preview',
+          code,
+          fiscalYear: params.fiscalYear,
+          quarter: row.quarter ?? 1,
+          sourceCategory: row.sourceCategory ?? '',
+          activityName: row.activityName,
+          firstPlanAmount: row.firstPlanAmount ?? row.amount,
+          currentAmount: row.amount,
+          notes: row.notes,
+          revisionCount: 0,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        });
+      }
+    }
+  }
+
+  // 2. Parse SP against projectedSources & project newly created/updated SPs
+  let projectedSpEntries: BudgetEntry[] = [...params.existingSpEntries];
+  const spWs = sheetByMode.get('SP');
+  if (spWs) {
+    const { headerRow, dataRows } = extractSheetHeaderAndRows(spWs);
+    const parsed = parseRawUploadMatrix({
+      mode: 'SP',
+      headerRow,
+      dataRows,
+      existingSources: projectedSources,
+      existingSpEntries: params.existingSpEntries,
+      existingQuotations: params.existingQuotations,
+      fiscalYear: params.fiscalYear,
+    });
+    const impact = analyzeUploadImpact({
+      mode: 'SP',
+      rows: parsed.rows,
+      existingSources: projectedSources,
+      existingSpEntries: params.existingSpEntries,
+      existingQuotations: params.existingQuotations,
+      fiscalYear: params.fiscalYear,
+    });
+    sheets.SP = {
+      mode: 'SP',
+      sheetName: spWs.name,
+      found: true,
+      rows: parsed.rows,
+      missingColumns: parsed.missingColumns,
+      createCount: parsed.rows.filter((r) => r.action === 'CREATE').length,
+      updateCount: parsed.rows.filter((r) => r.action === 'UPDATE').length,
+      unchangedCount: parsed.rows.filter((r) => r.action === 'UNCHANGED').length,
+      errorCount: parsed.rows.filter((r) => r.action === 'ERROR').length,
+      impact,
+    };
+
+    const nowIso = new Date().toISOString();
+    for (const row of parsed.rows) {
+      if (row.action === 'UPDATE' && row.matchedId) {
+        projectedSpEntries = projectedSpEntries.map((sp) =>
+          sp.id === row.matchedId
+            ? {
+                ...sp,
+                spNumber: row.spNumber || sp.spNumber,
+                activityName: row.activityName || sp.activityName,
+                spAmount: row.amount,
+                budgetSourceId: row.matchedSourceId ?? sp.budgetSourceId,
+              }
+            : sp
+        );
+      } else if (row.action === 'CREATE') {
+        const tempSpId = `__new_sp_${row.rowNumber}`;
+        projectedSpEntries.push({
+          id: tempSpId,
+          ownerId: 'preview',
+          entryType: 'STANDARD',
+          budgetSourceId: row.matchedSourceId ?? '',
+          sourceCategory: row.sourceCategory ?? '',
+          activityName: row.activityName,
+          category: row.category || 'SP',
+          vendor: row.vendor,
+          transactionDate: row.transactionDate,
+          budgetPeriodStart: row.budgetPeriodStart,
+          budgetPeriodEnd: row.budgetPeriodEnd,
+          fiscalYear: params.fiscalYear,
+          spNumber: row.spNumber,
+          spAmount: row.amount,
+          quotationNumber: '',
+          quotationAmount: 0,
+          poNumber: '',
+          poAmount: 0,
+          eApprovalNumber: '',
+          eApprovalAmount: 0,
+          pphRate: 0,
+          pphAmount: 0,
+          quarterNote: row.quarterNote ?? '',
+          status: 'DRAFT',
+          notes: row.notes,
+          revisionCount: 0,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        });
+      }
+    }
+  }
+
+  // 3. Parse Actual (QUOTATION) against projectedSpEntries
+  const actWs = sheetByMode.get('QUOTATION');
+  if (actWs) {
+    const { headerRow, dataRows } = extractSheetHeaderAndRows(actWs);
+    const parsed = parseRawUploadMatrix({
+      mode: 'QUOTATION',
+      headerRow,
+      dataRows,
+      existingSources: projectedSources,
+      existingSpEntries: projectedSpEntries,
+      existingQuotations: params.existingQuotations,
+      fiscalYear: params.fiscalYear,
+    });
+    const impact = analyzeUploadImpact({
+      mode: 'QUOTATION',
+      rows: parsed.rows,
+      existingSources: projectedSources,
+      existingSpEntries: projectedSpEntries,
+      existingQuotations: params.existingQuotations,
+      fiscalYear: params.fiscalYear,
+    });
+    sheets.QUOTATION = {
+      mode: 'QUOTATION',
+      sheetName: actWs.name,
+      found: true,
+      rows: parsed.rows,
+      missingColumns: parsed.missingColumns,
+      createCount: parsed.rows.filter((r) => r.action === 'CREATE').length,
+      updateCount: parsed.rows.filter((r) => r.action === 'UPDATE').length,
+      unchangedCount: parsed.rows.filter((r) => r.action === 'UNCHANGED').length,
+      errorCount: parsed.rows.filter((r) => r.action === 'ERROR').length,
+      impact,
+    };
+  }
+
+  // 4. Parse BPH
+  const bphWs = sheetByMode.get('BPH');
+  if (bphWs) {
+    const { headerRow, dataRows } = extractSheetHeaderAndRows(bphWs);
+    const parsed = parseRawUploadMatrix({
+      mode: 'BPH',
+      headerRow,
+      dataRows,
+      existingSources: projectedSources,
+      existingSpEntries: projectedSpEntries,
+      existingQuotations: params.existingQuotations,
+      existingBphEntries: params.existingBphEntries,
+      existingBphItems: params.existingBphItems,
+      fiscalYear: params.fiscalYear,
+    });
+    sheets.BPH = {
+      mode: 'BPH',
+      sheetName: bphWs.name,
+      found: true,
+      rows: parsed.rows,
+      missingColumns: parsed.missingColumns,
+      createCount: parsed.rows.filter((r) => r.action === 'CREATE').length,
+      updateCount: parsed.rows.filter((r) => r.action === 'UPDATE').length,
+      unchangedCount: parsed.rows.filter((r) => r.action === 'UNCHANGED').length,
+      errorCount: parsed.rows.filter((r) => r.action === 'ERROR').length,
+      impact: null,
+    };
+  }
+
+  const allList = [sheets.SOURCE, sheets.SP, sheets.QUOTATION, sheets.BPH];
+  const totalCreate = allList.reduce((s, x) => s + x.createCount, 0);
+  const totalUpdate = allList.reduce((s, x) => s + x.updateCount, 0);
+  const totalUnchanged = allList.reduce((s, x) => s + x.unchangedCount, 0);
+  const totalErrors = allList.reduce((s, x) => s + x.errorCount, 0);
+  const combinedWarnings: UploadImpactWarning[] = [];
+  for (const s of allList) {
+    if (s.impact?.warnings?.length) {
+      combinedWarnings.push(...s.impact.warnings);
+    }
+  }
+
+  return {
+    detectedSheetNames,
+    sheets,
+    totalCreate,
+    totalUpdate,
+    totalUnchanged,
+    totalErrors,
+    totalActionable: totalCreate + totalUpdate,
+    combinedWarnings,
+    requiresCheckSp: Boolean(sheets.SOURCE.impact?.requiresCheckSp),
+    requiresCheckAktual: Boolean(
+      sheets.SOURCE.impact?.requiresCheckAktual || sheets.SP.impact?.requiresCheckAktual
+    ),
+  };
+}
+

@@ -35,6 +35,7 @@ interface HistoryDrawerProps {
   bphItems?: BphLineItem[];
   quotations: QuotationItem[];
   revisions: BudgetRevision[];
+  readOnly?: boolean;
   onClose: () => void;
   onOpenRevise: (entry: BudgetEntry) => void;
   onAddQuotation?: (sp: BudgetEntry) => void;
@@ -46,6 +47,7 @@ export function HistoryDrawer({
   bphItems = [],
   quotations,
   revisions,
+  readOnly = false,
   onClose,
   onOpenRevise,
   onAddQuotation,
@@ -172,7 +174,7 @@ export function HistoryDrawer({
                   <h3 className="text-xs font-bold uppercase tracking-wide text-[#475569]">
                     Item Actual ({childItems.length})
                   </h3>
-                  {onAddQuotation && (
+                  {!readOnly && onAddQuotation && (
                     <button
                       type="button"
                       onClick={() => onAddQuotation(entry)}
@@ -205,7 +207,7 @@ export function HistoryDrawer({
                           <div className="font-mono font-bold text-[#4F4E8C] tabular-nums">
                             {formatRupiah(q.amount)}
                           </div>
-                          {onReviseQuotation && (
+                          {!readOnly && onReviseQuotation && (
                             <button
                               type="button"
                               onClick={() => onReviseQuotation(q, entry)}
@@ -398,14 +400,16 @@ export function HistoryDrawer({
           >
             Tutup
           </button>
-          <button
-            type="button"
-            onClick={() => onOpenRevise(entry)}
-            className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-[#2B5B8C] hover:bg-[#234A72] rounded-xl cursor-pointer"
-          >
-            <PencilLine className="w-4 h-4" />
-            {isBph ? 'Edit BPH' : 'Revisi SP'}
-          </button>
+          {!readOnly && (
+            <button
+              type="button"
+              onClick={() => onOpenRevise(entry)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-[#2B5B8C] hover:bg-[#234A72] rounded-xl cursor-pointer"
+            >
+              <PencilLine className="w-4 h-4" />
+              {isBph ? 'Edit BPH' : 'Revisi SP'}
+            </button>
+          )}
         </div>
       </aside>
     </div>

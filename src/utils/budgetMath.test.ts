@@ -7,6 +7,7 @@ import {
   buildBphLineItemFromInput,
   buildBudgetEntryFromInput,
   buildBudgetSourceFromInput,
+  buildCategoryQuarterUtilization,
   buildCombinedActivityRows,
   buildFiscalYearSummary,
   buildMonthlySourceMatrix,
@@ -37,13 +38,16 @@ import {
 } from './budgetMath';
 import {
   BPH_UPLOAD_HEADERS,
+  UNIFIED_SHEET_NAMES,
   analyzeUploadImpact,
   buildRoundTripBphWorkbook,
   buildRoundTripQuotationWorkbook,
   buildRoundTripSourceWorkbook,
   buildRoundTripSpWorkbook,
+  buildUnifiedDataWorkbook,
   parseExcelUploadFile,
   parseRawUploadMatrix,
+  parseUnifiedExcelWorkbook,
 } from './excelUpload';
 import { buildExecutiveReportWorkbook } from './exportExcel';
 import { createSeedData } from './seedData';
@@ -1648,6 +1652,182 @@ test('summarizeSelectedMatrixCells sums arbitrary cross-quarter selections (e.g.
   assert.equal(deduped.totalSp, brandingGroup.totalSp);
   assert.equal(deduped.totalActual, brandingGroup.totalActual);
   assert.equal(deduped.totalRemain, brandingGroup.totalSpare);
+});
+
+test('buildCategoryQuarterUtilization breaks down each budget category into Q1–Q4 progress lines and accurate FY totals', () => {
+  const { budgetSources, budgets, quotations } = createSeedData('u1');
+  const rows = buildCategoryQuarterUtilization(budgetSources, budgets, quotations, 2026);
+
+  assert.ok(rows.length >= 4, 'Should build category rows for FY2026');
+  const quarterKeys = ['Q1', 'Q2', 'Q3', 'Q4'] as const;
+
+  for (const row of rows) {
+    const qList = quarterKeys.map((k) => row.quarters[k]);
+    assert.equal(qList.length, 4);
+    assert.deepEqual(
+      qList.map((q) => q.quarter),
+      ['Q1', 'Q2', 'Q3', 'Q4']
+    );
+
+    const sumApproved = qList.reduce((s, q) => s + q.approvedAmount, 0);
+    const sumSp = qList.reduce((s, q) => s + q.spAmount, 0);
+    const sumActual = qList.reduce((s, q) => s + q.actualAmount, 0);
+
+    assert.equal(row.totalApproved, sumApproved);
+    assert.equal(row.totalSp, sumSp);
+    assert.equal(row.totalActual, sumActual);
+
+    for (const q of qList) {
+      const denom = q.approvedAmount > 0 ? q.approvedAmount : q.spAmount;
+      const expectedPct = denom > 0 ? (q.actualAmount / denom) * 100 : 0;
+      assert.ok(Math.abs(q.utilizationPct - expectedPct) < 0.001);
+    }
+  }
+
+  // Media Q3 source/SP should land in Media Q3 bucket
+  const mediaRow = rows.find((r) => r.category === 'Media');
+  assert.ok(mediaRow, 'Media category row should exist');
+  const mediaQ3 = mediaRow.quarters.Q3;
+  assert.ok(mediaQ3.spAmount > 0 || mediaQ3.approvedAmount > 0, 'Media Q3 should reflect Media Q3 budget');
+});
+
+test('Unified 1-file 4-sheet Excel workbook round-trips untouched with 0 phantom changes and resolves new cross-sheet links', async () => {
+  const { budgetSources, budgets, quotations, bphItems } = createSeedData('u1');
+  const bphEntries = budgets.filter((b) => b.entryType === 'BPH');
+
+  // 1) Round-trip untouched workbook
+  const wb = await buildUnifiedDataWorkbook({
+    fiscalYear: 2026,
+    existingSources: budgetSources,
+    existingSpEntries: budgets,
+    existingQuotations: quotations,
+    existingBphEntries: bphEntries,
+    existingBphItems: bphItems,
+  });
+
+  assert.deepEqual(
+    wb.worksheets.map((ws) => ws.name),
+    [
+      UNIFIED_SHEET_NAMES.SOURCE,
+      UNIFIED_SHEET_NAMES.SP,
+      UNIFIED_SHEET_NAMES.QUOTATION,
+      UNIFIED_SHEET_NAMES.BPH,
+    ]
+  );
+
+  // Verify live cross-sheet Data Validations exist on SP and Actual sheets
+  const spWs = wb.getWorksheet(UNIFIED_SHEET_NAMES.SP)!;
+  assert.equal(spWs.getCell('C5').dataValidation?.type, 'list');
+  assert.ok(String(spWs.getCell('C5').dataValidation?.formulae?.[0] ?? '').includes('Budget Approval'));
+
+  const actWs = wb.getWorksheet(UNIFIED_SHEET_NAMES.QUOTATION)!;
+  assert.equal(actWs.getCell('B5').dataValidation?.type, 'list');
+  assert.ok(String(actWs.getCell('B5').dataValidation?.formulae?.[0] ?? '').includes("'SP'"));
+
+  const buf = (await wb.xlsx.writeBuffer()) as ArrayBuffer;
+  const parsedUntouched = await parseUnifiedExcelWorkbook({
+    buffer: buf,
+    existingSources: budgetSources,
+    existingSpEntries: budgets,
+    existingQuotations: quotations,
+    existingBphEntries: bphEntries,
+    existingBphItems: bphItems,
+    fiscalYear: 2026,
+  });
+
+  assert.equal(parsedUntouched.totalErrors, 0);
+  assert.equal(parsedUntouched.totalActionable, 0, 'Untouched 4-sheet workbook must produce 0 phantom diffs');
+  assert.equal(parsedUntouched.detectedSheetNames.length, 4);
+
+  // 2) Add brand-new chain across all 4 sheets (new Source -> new SP -> new Actual + new BPH)
+  const srcWs = wb.getWorksheet(UNIFIED_SHEET_NAMES.SOURCE)!;
+  srcWs.addRow([
+    99,
+    'SRC-NEW-Q4-99',
+    'Q4',
+    'Digital',
+    'Kampanye Akhir Tahun Q4',
+    100_000_000,
+    100_000_000,
+    0,
+    0,
+    0,
+    100_000_000,
+    '',
+    'Source baru lintas sheet',
+  ]);
+
+  spWs.addRow([
+    99,
+    'SP-2701-9999',
+    'SRC-NEW-Q4-99',
+    'Kampanye Akhir Tahun Q4',
+    '2027-01-10',
+    'Kampanye Akhir Tahun Q4',
+    '2027-01-01',
+    '2027-03-31',
+    80_000_000,
+    0,
+    0,
+    80_000_000,
+    'SP baru dari Source sheet 1',
+  ]);
+
+  actWs.addRow([
+    99,
+    'SP-2701-9999',
+    'Kampanye Akhir Tahun Q4',
+    'QTN-9999',
+    'PO-9999',
+    'EA-9999',
+    'Placement Media Digital Jan',
+    'PT Digital Media',
+    0,
+    45_000_000,
+    'E-Approval',
+    'Aktual baru dari SP sheet 2',
+  ]);
+
+  const bphWs = wb.getWorksheet(UNIFIED_SHEET_NAMES.BPH)!;
+  bphWs.addRow([
+    'Event Tahun Baru Q4',
+    '2027-01-18',
+    'PT Mitra Sejahtera',
+    '01.999.888.7-012.000',
+    'Jl. Sudirman Jakarta',
+    'Rice Cooker SR-CEZ18',
+    5,
+    6_000_000,
+    8_000_000,
+    '2%',
+  ]);
+
+  const bufWithAdds = (await wb.xlsx.writeBuffer()) as ArrayBuffer;
+  const parsedWithAdds = await parseUnifiedExcelWorkbook({
+    buffer: bufWithAdds,
+    existingSources: budgetSources,
+    existingSpEntries: budgets,
+    existingQuotations: quotations,
+    existingBphEntries: bphEntries,
+    existingBphItems: bphItems,
+    fiscalYear: 2026,
+  });
+
+  assert.equal(parsedWithAdds.totalErrors, 0, 'Cross-sheet chain must validate with 0 errors');
+  assert.equal(parsedWithAdds.totalActionable, 4, 'Should detect 1 CREATE per sheet (4 total)');
+
+  const newSrc = parsedWithAdds.sheets.SOURCE.rows.find((r) => r.budgetSourceCode === 'SRC-NEW-Q4-99');
+  const newSp = parsedWithAdds.sheets.SP.rows.find((r) => r.spNumber === 'SP-2701-9999');
+  const newAct = parsedWithAdds.sheets.QUOTATION.rows.find((r) => r.quotationNumber === 'QTN-9999');
+  const newBph = parsedWithAdds.sheets.BPH.rows.find((r) => r.activityName === 'Event Tahun Baru Q4');
+
+  assert.equal(newSrc?.action, 'CREATE');
+  assert.equal(newSp?.action, 'CREATE');
+  assert.ok(newSp?.matchedSourceId?.startsWith('__new_src_'), 'SP must link to newly added Source temp ID');
+  assert.equal(newAct?.action, 'CREATE');
+  assert.ok(newAct?.matchedParentSpId?.startsWith('__new_sp_'), 'Actual must link to newly added SP temp ID');
+  assert.equal(newBph?.action, 'CREATE');
+  assert.equal(newBph?.pphRate, 2);
 });
 
 

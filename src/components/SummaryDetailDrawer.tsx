@@ -23,6 +23,7 @@ interface SummaryDetailDrawerProps {
   bphItems?: BphLineItem[];
   quotations: QuotationItem[];
   fiscalYear: number;
+  readOnly?: boolean;
   onClose: () => void;
   onOpenSpHistory: (sp: BudgetEntry) => void;
   onOpenReviseQuotation: (item: QuotationItem, sp: BudgetEntry) => void;
@@ -34,6 +35,7 @@ export function SummaryDetailDrawer({
   bphItems: allBphLineItems = [],
   quotations,
   fiscalYear,
+  readOnly = false,
   onClose,
   onOpenSpHistory,
   onOpenReviseQuotation,
@@ -241,7 +243,7 @@ export function SummaryDetailDrawer({
                         <div className="font-mono text-sm font-bold text-[#4F4E8C] tabular-nums">
                           {formatRupiah(item.amount)}
                         </div>
-                        {parentSp && (
+                        {!readOnly && parentSp && (
                           <button
                             type="button"
                             onClick={() => onOpenReviseQuotation(item, parentSp)}

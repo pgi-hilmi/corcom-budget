@@ -30,11 +30,13 @@ import type {
   SyncReminderState,
 } from '../types/budget';
 import {
+  buildCategoryQuarterUtilization,
   buildSourceBudgetRollups,
   buildSourceCategorySummary,
   formatDateTimeId,
   formatRupiah,
   formatRupiahCompact,
+  type QuarterKey,
 } from '../utils/budgetMath';
 import type { WorkspaceDisplayMode } from './IntegratedBudgetWorkspace';
 
@@ -44,6 +46,7 @@ interface OverviewViewProps {
   entries: BudgetEntry[];
   quotations?: QuotationItem[];
   revisions: BudgetRevision[];
+  readOnly?: boolean;
   syncReminder?: SyncReminderState | null;
   onDismissSyncReminder?: () => void;
   onOpenUploadStep?: (mode: ExcelUploadMode) => void;
@@ -67,12 +70,23 @@ const CATEGORY_COLORS = [
   { bar: 'bg-[#0891B2]', text: 'text-[#0E7490]', track: 'bg-[#CFFAFE]' },
 ];
 
+const QUARTER_BAR_STYLES: Record<
+  QuarterKey,
+  { labelText: string; bar: string; track: string }
+> = {
+  Q1: { labelText: 'text-[#0F766E]', bar: 'bg-[#0D9488]', track: 'bg-[#CCFBF1]' },
+  Q2: { labelText: 'text-[#1D4ED8]', bar: 'bg-[#2563EB]', track: 'bg-[#DBEAFE]' },
+  Q3: { labelText: 'text-[#6D28D9]', bar: 'bg-[#7C3AED]', track: 'bg-[#EDE9FE]' },
+  Q4: { labelText: 'text-[#B45309]', bar: 'bg-[#D97706]', track: 'bg-[#FEF3C7]' },
+};
+
 export function OverviewView({
   summary,
   budgetSources = [],
   entries,
   quotations = [],
   revisions,
+  readOnly = false,
   syncReminder = null,
   onDismissSyncReminder,
   onOpenUploadStep,
@@ -88,6 +102,11 @@ export function OverviewView({
 
   const sourceRollups = useMemo(
     () => buildSourceBudgetRollups(budgetSources, entries, quotations, summary.fiscalYear),
+    [budgetSources, entries, quotations, summary.fiscalYear]
+  );
+
+  const categoryQuarterRows = useMemo(
+    () => buildCategoryQuarterUtilization(budgetSources, entries, quotations, summary.fiscalYear),
     [budgetSources, entries, quotations, summary.fiscalYear]
   );
 
@@ -184,8 +203,8 @@ export function OverviewView({
 
   return (
     <div className="space-y-4">
-      {/* Persistent Cross-Document Change Reminder Banner */}
-      {activeReminder && (activeReminder.checkSp || activeReminder.checkAktual) && (
+      {/* Persistent Cross-Document Change Reminder Banner (Admin Only) */}
+      {!readOnly && activeReminder && (activeReminder.checkSp || activeReminder.checkAktual) && (
         <div className="rounded-2xl border border-[#FDBA74] bg-[#FFF7ED] px-4 py-3.5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
           <div className="flex items-start gap-3">
             <AlertTriangle className="w-5 h-5 text-[#EA580C] shrink-0 mt-0.5" />
@@ -197,24 +216,14 @@ export function OverviewView({
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {activeReminder.checkSp && onOpenUploadStep && (
+            {onOpenUploadStep && (
               <button
                 type="button"
-                onClick={() => onOpenUploadStep('SP')}
+                onClick={() => onOpenUploadStep(activeReminder.checkSp ? 'SP' : 'QUOTATION')}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-xl cursor-pointer whitespace-nowrap"
               >
                 <Upload className="w-3.5 h-3.5" />
-                Cek File SP
-              </button>
-            )}
-            {activeReminder.checkAktual && onOpenUploadStep && (
-              <button
-                type="button"
-                onClick={() => onOpenUploadStep('QUOTATION')}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-[#7C3AED] hover:bg-[#6D28D9] rounded-xl cursor-pointer whitespace-nowrap"
-              >
-                <Upload className="w-3.5 h-3.5" />
-                Cek File Aktual SP
+                Cek File Data (4 Sheet)
               </button>
             )}
             {onDismissSyncReminder && (
@@ -268,32 +277,17 @@ export function OverviewView({
           </div>
         </div>
 
-        {/* Direct 3-Step Upload Flow Buttons */}
-        {onOpenUploadStep && (
+        {/* Direct 1-File Excel Upload Shortcut (Admin Only) */}
+        {!readOnly && onOpenUploadStep && (
           <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
-            <span className="text-[#64748B] font-semibold mr-0.5">Alur Upload:</span>
+            <span className="text-[#64748B] font-semibold">1 File Data (4 Sheet):</span>
             <button
               type="button"
               onClick={() => onOpenUploadStep('SOURCE')}
-              className="px-3 py-1.5 rounded-lg bg-[#ECFDF5] text-[#0F766E] border border-[#99F6E4] hover:bg-[#D1FAE5] cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#EEF4FF] text-[#0041C0] border border-[#B8D0FF] hover:bg-[#DBEAFE] cursor-pointer whitespace-nowrap"
             >
-              1. Budget Source
-            </button>
-            <span className="text-[#94A3B8]">→</span>
-            <button
-              type="button"
-              onClick={() => onOpenUploadStep('SP')}
-              className="px-3 py-1.5 rounded-lg bg-[#EFF6FF] text-[#1D4ED8] border border-[#BFDBFE] hover:bg-[#DBEAFE] cursor-pointer whitespace-nowrap"
-            >
-              2. SP {activeReminder?.checkSp ? '(!)' : ''}
-            </button>
-            <span className="text-[#94A3B8]">→</span>
-            <button
-              type="button"
-              onClick={() => onOpenUploadStep('QUOTATION')}
-              className="px-3 py-1.5 rounded-lg bg-[#F5F3FF] text-[#6D28D9] border border-[#DDD6FE] hover:bg-[#EDE9FE] cursor-pointer whitespace-nowrap"
-            >
-              3. Aktual SP {activeReminder?.checkAktual ? '(!)' : ''}
+              <Upload className="w-3.5 h-3.5" />
+              Upload / Download Excel (Approval · SP · Actual · BPH)
             </button>
           </div>
         )}
@@ -363,7 +357,7 @@ export function OverviewView({
           <div className="flex items-center justify-between gap-2">
             <span className="text-sm font-extrabold text-[#0F766E]">1. Budget Source</span>
             <span className="text-xs font-bold text-[#0D9488] group-hover:translate-x-0.5 transition-transform">
-              Kelola →
+              {readOnly ? 'Lihat →' : 'Kelola →'}
             </span>
           </div>
           <div className="mt-2 font-display text-2xl font-extrabold text-[#0F172A] tabular-nums tracking-tight">
@@ -576,15 +570,15 @@ export function OverviewView({
           </div>
         </section>
 
-        {/* Right: Colorful Category Utilization Card */}
+        {/* Right: Category Utilization per Quarter (Q1–Q4 Progress Lines) */}
         <section className="xl:col-span-5 bg-white border border-[#DCE3EC] rounded-2xl p-4 sm:p-5 flex flex-col">
           <div className="mb-3 flex items-center justify-between gap-2">
             <div>
               <h2 className="font-display text-base font-extrabold text-[#0F172A]">
-                Utilisasi per Kategori Budget
+                Utilisasi per Kategori Budget (Per Quarter)
               </h2>
               <p className="text-xs text-[#64748B]">
-                Klik kategori untuk melihat hirarki SP &amp; Aktual
+                Garis progres Q1–Q4 per kategori · Klik quarter untuk lihat rincian
               </p>
             </div>
             <button
@@ -596,43 +590,92 @@ export function OverviewView({
             </button>
           </div>
 
-          {sourcePools.groups.length === 0 ? (
+          {categoryQuarterRows.length === 0 ? (
             <div className="flex-1 flex items-center justify-center text-sm text-[#64748B] py-8">
-              Belum ada Budget Source pada periode ini.
+              Belum ada Budget Source pada FY{summary.fiscalYear}.
             </div>
           ) : (
-            <div className="space-y-2.5 flex-1">
-              {sourcePools.groups.slice(0, 6).map((g, idx) => {
+            <div className="space-y-3 flex-1 overflow-y-auto max-h-[360px] pr-1">
+              {categoryQuarterRows.map((cat, idx) => {
                 const palette = CATEGORY_COLORS[idx % CATEGORY_COLORS.length];
-                const pct =
-                  g.currentApproved > 0 ? (g.actualUsed / g.currentApproved) * 100 : 0;
-                const clamped = Math.min(Math.max(pct, 0), 100);
                 return (
-                  <button
-                    key={g.label}
-                    type="button"
-                    onClick={() => onJumpToWorkspace('hierarchy', selectedQuarter)}
-                    className="w-full text-left p-2.5 rounded-xl hover:bg-[#F8FAFC] transition-colors cursor-pointer"
+                  <div
+                    key={cat.category}
+                    className="rounded-xl border border-[#E2E8F0] bg-[#FAFCFF] p-3 space-y-2"
                   >
-                    <div className="flex items-center justify-between gap-2 text-sm">
-                      <span className={`font-bold ${palette.text}`}>{g.label}</span>
-                      <span className="tabular-nums text-[#334155]">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className={`text-sm font-extrabold ${palette.text}`}>
+                        {cat.category}
+                      </span>
+                      <span className="text-xs font-bold tabular-nums text-[#334155]">
                         <strong className="text-[#0F172A]">
-                          {formatRupiahCompact(g.actualUsed)}
+                          {formatRupiahCompact(cat.totalActual)}
                         </strong>{' '}
-                        / {formatRupiahCompact(g.currentApproved)}{' '}
-                        <strong className={`ml-1 ${palette.text}`}>{pct.toFixed(0)}%</strong>
+                        / {formatRupiahCompact(cat.totalApproved)}{' '}
+                        <span className={`ml-1 font-extrabold ${palette.text}`}>
+                          ({cat.totalUtilizationPct.toFixed(0)}%)
+                        </span>
                       </span>
                     </div>
-                    <div className={`mt-1.5 h-2 w-full rounded-full overflow-hidden ${palette.track}`}>
-                      <div
-                        className={`h-full rounded-full transition-all duration-300 ${
-                          pct > 100 ? 'bg-[#E11D48]' : palette.bar
-                        }`}
-                        style={{ width: `${clamped}%` }}
-                      />
+
+                    {/* 4 Per-Quarter Progress Lines (Q1, Q2, Q3, Q4) */}
+                    <div className="space-y-1.5">
+                      {(['Q1', 'Q2', 'Q3', 'Q4'] as const).map((qKey) => {
+                        const qb = cat.quarters[qKey];
+                        const qStyle = QUARTER_BAR_STYLES[qKey];
+                        const pct = qb.utilizationPct;
+                        const clamped = Math.min(Math.max(pct, 0), 100);
+                        const isOver = pct > 100;
+                        const isDimmed = selectedQuarter !== 'ALL' && selectedQuarter !== qKey;
+
+                        return (
+                          <button
+                            key={qKey}
+                            type="button"
+                            onClick={() => onJumpToWorkspace('hierarchy', qKey)}
+                            className={`w-full text-left flex items-center gap-2 rounded-lg px-1.5 py-0.5 hover:bg-white transition-all cursor-pointer ${
+                              isDimmed ? 'opacity-40' : 'opacity-100'
+                            }`}
+                            title={`${cat.category} ${qKey}: Aktual ${formatRupiah(qb.actualAmount)} / Approval ${formatRupiah(qb.approvedAmount)}`}
+                          >
+                            <span
+                              className={`w-6 text-xs font-extrabold shrink-0 ${qStyle.labelText}`}
+                            >
+                              {qKey}
+                            </span>
+
+                            <div
+                              className={`flex-1 h-2 rounded-full overflow-hidden ${
+                                qb.hasData ? qStyle.track : 'bg-[#EEF2F7]'
+                              }`}
+                            >
+                              <div
+                                className={`h-full rounded-full transition-all duration-300 ${
+                                  isOver ? 'bg-[#E11D48]' : qStyle.bar
+                                }`}
+                                style={{ width: qb.hasData ? `${clamped}%` : '0%' }}
+                              />
+                            </div>
+
+                            <span className="w-[106px] text-right text-[11px] tabular-nums text-[#475569] shrink-0 whitespace-nowrap">
+                              {qb.hasData ? (
+                                <>
+                                  <strong className={isOver ? 'text-[#E11D48]' : 'text-[#0F172A]'}>
+                                    {pct.toFixed(0)}%
+                                  </strong>{' '}
+                                  <span className="text-[#64748B]">
+                                    ({formatRupiahCompact(qb.approvedAmount).replace('Rp ', '')})
+                                  </span>
+                                </>
+                              ) : (
+                                <span className="text-[#94A3B8]">—</span>
+                              )}
+                            </span>
+                          </button>
+                        );
+                      })}
                     </div>
-                  </button>
+                  </div>
                 );
               })}
             </div>

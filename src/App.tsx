@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import {
   AlertCircle,
@@ -7,6 +7,9 @@ import {
   CloudUpload,
   Database,
   Download,
+  Eye,
+  Lock,
+  MapPin,
   Menu,
   Plus,
   RotateCcw,
@@ -14,6 +17,8 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { AdminLoginModal } from './components/AdminLoginModal';
+import { AdminPanelView } from './components/AdminPanelView';
 import { BphView } from './components/BphView';
 import { EntryFormModal } from './components/EntryFormModal';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -25,10 +30,11 @@ import {
 } from './components/IntegratedBudgetWorkspace';
 import { MonthlyView } from './components/MonthlyView';
 import { OverviewView } from './components/OverviewView';
+import { PanasonicLogo } from './components/PanasonicLogo';
 import { QuotationModal } from './components/QuotationModal';
 import { RevisionLogView } from './components/RevisionLogView';
 import { RevisionModal } from './components/RevisionModal';
-import { Sidebar, type AppView } from './components/Sidebar';
+import { Sidebar, type AdminSessionInfo, type AppView } from './components/Sidebar';
 import { SourceBudgetModal } from './components/SourceBudgetModal';
 import { SummaryDetailDrawer } from './components/SummaryDetailDrawer';
 import { TimelineView } from './components/TimelineView';
@@ -95,7 +101,11 @@ import {
   syncParentBphTotalsFromItems,
   syncParentSpTotalsFromItems,
 } from './utils/budgetMath';
-import { resolveStatusFromLabel } from './utils/excelUpload';
+import {
+  resolveStatusFromLabel,
+  type UnifiedExcelParseResult,
+} from './utils/excelUpload';
+import { collectClientDeviceMetadata } from './utils/deviceInfo';
 import { exportBudgetExcel } from './utils/exportExcel';
 import { createSeedData } from './utils/seedData';
 
@@ -105,6 +115,7 @@ const VIEW_TITLES: Record<AppView, string> = {
   bph: 'BPH / PPh',
   schedule: 'Bulanan & Timeline',
   revisions: 'Riwayat Perubahan',
+  admin: 'Panel Admin & Pengunjung',
 };
 
 interface ToastState {
@@ -146,6 +157,18 @@ function BudgetMonitorApp() {
   const [showResetModal, setShowResetModal] = useState(false);
   const [resetConfirmText, setResetConfirmText] = useState('');
   const [resettingAll, setResettingAll] = useState(false);
+
+  // Admin session (stored strictly in React memory — never localStorage/sessionStorage)
+  const [adminSession, setAdminSession] = useState<AdminSessionInfo | null>(null);
+  const [showAdminLoginModal, setShowAdminLoginModal] = useState(false);
+  const visitInfoRef = useRef<{ visitId: string; visitToken: string } | null>(null);
+  const visitLoggedRef = useRef(false);
+  const [locationOptInState, setLocationOptInState] = useState<
+    'idle' | 'requesting' | 'granted' | 'denied' | 'dismissed'
+  >('idle');
+
+  const isAdmin = Boolean(adminSession || user);
+  const readOnly = !isAdmin;
 
   const [revisingEntry, setRevisingEntry] = useState<BudgetEntry | null>(null);
   const [quotationModalState, setQuotationModalState] = useState<{
@@ -189,6 +212,59 @@ function BudgetMonitorApp() {
   useEffect(() => {
     testFirestoreConnection();
   }, []);
+
+  // Log standard visit metadata once per page load (device type, brand/model, OS, browser, timezone region)
+  useEffect(() => {
+    if (visitLoggedRef.current) return;
+    visitLoggedRef.current = true;
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const meta = await collectClientDeviceMetadata();
+        const res = await fetch('/api/visits', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            ...meta,
+            pagePath: window.location.pathname || '/',
+          }),
+        });
+        if (!res.ok || cancelled) return;
+        const data = (await res.json()) as { visitId?: string; visitToken?: string };
+        if (data.visitId && data.visitToken) {
+          visitInfoRef.current = { visitId: data.visitId, visitToken: data.visitToken };
+        }
+      } catch {
+        // Non-blocking visitor telemetry failure
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Upgrade current visit record when user authenticates as Admin
+  useEffect(() => {
+    if (!adminSession?.token || !visitInfoRef.current) return;
+    const { visitId, visitToken } = visitInfoRef.current;
+    void fetch(`/api/visits/${encodeURIComponent(visitId)}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${adminSession.token}`,
+      },
+      body: JSON.stringify({ visitToken }),
+    }).catch(() => {});
+  }, [adminSession]);
+
+  // Leave Admin Panel cleanly if admin session ends
+  useEffect(() => {
+    if (!isAdmin && activeView === 'admin') {
+      setActiveView('overview');
+    }
+  }, [isAdmin, activeView]);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
@@ -288,11 +364,85 @@ function BudgetMonitorApp() {
     [budgets]
   );
 
-  const defaultChangedBy = user?.displayName || user?.email || 'Tim Marketing PGI';
+  const defaultChangedBy =
+    (adminSession ? `Admin ${adminSession.username}` : '') ||
+    user?.displayName ||
+    user?.email ||
+    'Tim Marketing PGI';
 
-  const openUploadHub = (mode: ExcelUploadMode = 'SP') => {
+  const openUploadHub = (mode: ExcelUploadMode = 'SOURCE') => {
+    if (!isAdmin) {
+      setShowAdminLoginModal(true);
+      return;
+    }
     setUploadInitialMode(mode);
     setShowUploadModal(true);
+  };
+
+  const handleAdminLogout = async () => {
+    const token = adminSession?.token;
+    setAdminSession(null);
+    if (activeView === 'admin') {
+      setActiveView('overview');
+    }
+    if (token) {
+      await fetch('/api/admin/logout', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      }).catch(() => {});
+    }
+    showToast('success', 'Keluar dari Mode Admin. Beralih ke Mode Lihat (Non-Admin).');
+  };
+
+  const handleRequestAccurateLocation = () => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setLocationOptInState('denied');
+      return;
+    }
+    setLocationOptInState('requesting');
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        setLocationOptInState('granted');
+        const info = visitInfoRef.current;
+        if (!info) return;
+        try {
+          await fetch(`/api/visits/${encodeURIComponent(info.visitId)}`, {
+            method: 'PATCH',
+            headers: {
+              'Content-Type': 'application/json',
+              ...(adminSession?.token ? { Authorization: `Bearer ${adminSession.token}` } : {}),
+            },
+            body: JSON.stringify({
+              visitToken: info.visitToken,
+              locationConsent: 'GRANTED',
+              latitude: pos.coords.latitude,
+              longitude: pos.coords.longitude,
+              accuracyMeters: pos.coords.accuracy,
+            }),
+          });
+        } catch {
+          // Ignore network error
+        }
+      },
+      async () => {
+        setLocationOptInState('denied');
+        const info = visitInfoRef.current;
+        if (!info) return;
+        try {
+          await fetch(`/api/visits/${encodeURIComponent(info.visitId)}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              visitToken: info.visitToken,
+              locationConsent: 'DENIED',
+            }),
+          });
+        } catch {
+          // Ignore network error
+        }
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
+    );
   };
 
   const handleSignIn = async () => {
@@ -912,578 +1062,253 @@ function BudgetMonitorApp() {
     showToast('success', `Perintilan "${item.activityName}" dihapus & total SP disesuaikan.`);
   };
 
-  const handleExcelImport = async (
-    mode: ExcelUploadMode,
-    validRows: ExcelParsedRow[],
-    impact?: UploadImpactReport
-  ) => {
+  const handleUnifiedExcelImport = async (parsed: UnifiedExcelParseResult) => {
+    if (!isAdmin) {
+      setShowAdminLoginModal(true);
+      return;
+    }
     const ownerId = user?.uid ?? 'local-preview';
     const nowIso = new Date().toISOString();
 
+    const nextSourcesMap = new Map(budgetSources.map((s) => [s.id, { ...s }]));
     const nextBudgetsMap = new Map(budgets.map((b) => [b.id, { ...b }]));
     const nextQuotationsMap = new Map(quotations.map((q) => [q.id, { ...q }]));
+    const nextBphItemsMap = new Map(bphItems.map((it) => [it.id, { ...it }]));
 
+    const newSources: BudgetSource[] = [];
+    const updatedSourceIds = new Set<string>();
+    const newMovs: BudgetSourceMovement[] = [];
     const newBudgets: BudgetEntry[] = [];
     const updatedBudgetIds = new Set<string>();
     const newQuotations: QuotationItem[] = [];
     const updatedQuotationIds = new Set<string>();
+    const newBphItems: BphLineItem[] = [];
+    const updatedBphItemIds = new Set<string>();
     const newRevisions: BudgetRevision[] = [];
 
-    const actionableRows = validRows.filter(
+    // Temp ID remap tables for brand-new parents created earlier in the SAME 4-sheet workbook
+    const tempSourceIdMap = new Map<string, string>();
+    const tempSpIdMap = new Map<string, string>();
+
+    /* ---------- 1. SHEET 1: BUDGET APPROVAL (SOURCE) ---------- */
+    const srcRows = parsed.sheets.SOURCE.rows.filter(
       (r) => r.action === 'CREATE' || r.action === 'UPDATE'
     );
+    for (const row of srcRows) {
+      if (row.action === 'CREATE') {
+        const allCurrent = Array.from(nextSourcesMap.values());
+        const realId = generateDocId('src');
+        const { budgetSource, initialMovement } = buildBudgetSourceFromInput({
+          id: realId,
+          movementId: generateDocId('smv'),
+          ownerId,
+          input: {
+            code: row.budgetSourceCode || undefined,
+            fiscalYear,
+            quarter: row.quarter ?? 1,
+            sourceCategory: normalizeSourceCategory(row.sourceCategory ?? row.activityName),
+            activityName: row.activityName,
+            firstPlanAmount: row.firstPlanAmount ?? row.amount,
+            notes: row.notes,
+          },
+          existingSources: allCurrent,
+          timestampIso: nowIso,
+          changedBy: defaultChangedBy,
+          source: 'EXCEL_UPLOAD',
+        });
+        tempSourceIdMap.set(`__new_src_${row.rowNumber}`, realId);
+        newSources.push(budgetSource);
+        nextSourcesMap.set(budgetSource.id, budgetSource);
+        newMovs.push(initialMovement);
+      } else if (row.action === 'UPDATE' && row.matchedId) {
+        let current = nextSourcesMap.get(row.matchedId);
+        if (!current) continue;
 
-    if (mode === 'SOURCE') {
-      const nextSourcesMap = new Map(budgetSources.map((s) => [s.id, { ...s }]));
-      const newSources: BudgetSource[] = [];
-      const updatedSourceIds = new Set<string>();
-      const newMovs: BudgetSourceMovement[] = [];
+        const addVal = row.sourceAdd ?? 0;
+        const reduceVal = row.sourceReduce ?? 0;
+        const transferVal = row.sourceTransferOut ?? 0;
 
-      for (const row of actionableRows) {
-        if (row.action === 'CREATE') {
-          const allCurrent = Array.from(nextSourcesMap.values());
-          const { budgetSource, initialMovement } = buildBudgetSourceFromInput({
-            id: generateDocId('src'),
-            movementId: generateDocId('smv'),
-            ownerId,
-            input: {
-              code: row.budgetSourceCode || undefined,
-              fiscalYear,
-              quarter: row.quarter ?? 1,
-              sourceCategory: normalizeSourceCategory(row.sourceCategory ?? row.activityName),
-              activityName: row.activityName,
-              firstPlanAmount: row.firstPlanAmount ?? row.amount,
-              notes: row.notes,
-            },
-            existingSources: allCurrent,
-            timestampIso: nowIso,
-            changedBy: defaultChangedBy,
-            source: 'EXCEL_UPLOAD',
-          });
-          newSources.push(budgetSource);
-          nextSourcesMap.set(budgetSource.id, budgetSource);
-          newMovs.push(initialMovement);
-        } else if (row.action === 'UPDATE' && row.matchedId) {
-          let current = nextSourcesMap.get(row.matchedId);
-          if (!current) continue;
-
-          const addVal = row.sourceAdd ?? 0;
-          const reduceVal = row.sourceReduce ?? 0;
-          const transferVal = row.sourceTransferOut ?? 0;
-
-          const applyStep = (
-            movementType: 'TOP_UP' | 'TOP_DOWN' | 'TRANSFER_OUT',
-            stepAmount: number,
-            stepReason: string,
-            targetLabel?: string
-          ) => {
-            if (!current) return;
-            let dest: BudgetSource | null = null;
-            if (movementType === 'TRANSFER_OUT' && targetLabel) {
-              const lowerTarget = targetLabel.trim().toLowerCase();
-              dest =
-                Array.from(nextSourcesMap.values()).find(
-                  (cand) =>
-                    cand.id !== current!.id &&
-                    cand.fiscalYear === current!.fiscalYear &&
-                    (cand.code.trim().toLowerCase() === lowerTarget ||
-                      cand.activityName.trim().toLowerCase() === lowerTarget ||
-                      lowerTarget.includes(cand.code.trim().toLowerCase()))
-                ) ?? null;
-            }
-            const res = applyBudgetSourceAdjustment({
-              current,
-              destinationSource: dest,
-              movementId: generateDocId('smv'),
-              destinationMovementId: dest ? generateDocId('smv') : undefined,
-              input: {
-                movementType,
-                amount: stepAmount,
-                destinationSourceId: dest?.id,
-                externalTargetLabel: !dest ? targetLabel : undefined,
-                reason: stepReason,
-                changedBy: defaultChangedBy,
-                source: 'EXCEL_UPLOAD',
-                activityName: row.activityName || current.activityName,
-                sourceCategory: row.sourceCategory ?? current.sourceCategory,
-                quarter: row.quarter ?? current.quarter,
-                notes: row.notes,
-              },
-              timestampIso: nowIso,
-            });
-            current = res.updatedSource;
-            nextSourcesMap.set(current.id, current);
-            updatedSourceIds.add(current.id);
-            newMovs.push(res.movement);
-            if (res.updatedDestination && res.destinationMovement) {
-              nextSourcesMap.set(res.updatedDestination.id, res.updatedDestination);
-              updatedSourceIds.add(res.updatedDestination.id);
-              newMovs.push(res.destinationMovement);
-            }
-          };
-
-          if (addVal > 0 || reduceVal > 0 || transferVal > 0) {
-            if (addVal > 0) {
-              applyStep('TOP_UP', addVal, row.reason || 'Tambah budget via Upload Excel');
-            }
-            if (reduceVal > 0) {
-              applyStep('TOP_DOWN', reduceVal, row.reason || 'Kurangi budget via Upload Excel');
-            }
-            if (transferVal > 0) {
-              applyStep(
-                'TRANSFER_OUT',
-                transferVal,
-                row.reason || 'Pindah keluar budget via Upload Excel',
-                row.transferTargetName || 'Pos Luar / Realokasi Eksternal'
-              );
-            }
-          } else {
-            const directDelta = row.amount - current.currentAmount;
-            if (directDelta > 0) {
-              applyStep('TOP_UP', directDelta, row.reason || 'Penyesuaian Budget Approval via Excel');
-            } else if (directDelta < 0) {
-              applyStep(
-                'TOP_DOWN',
-                Math.abs(directDelta),
-                row.reason || 'Penyesuaian Budget Approval via Excel'
-              );
-            } else {
-              applyStep('TOP_UP', 0, row.reason || 'Pembaruan detail Source Budget via Excel');
-            }
+        const applyStep = (
+          movementType: 'TOP_UP' | 'TOP_DOWN' | 'TRANSFER_OUT',
+          stepAmount: number,
+          stepReason: string,
+          targetLabel?: string
+        ) => {
+          if (!current) return;
+          let dest: BudgetSource | null = null;
+          if (movementType === 'TRANSFER_OUT' && targetLabel) {
+            const lowerTarget = targetLabel.trim().toLowerCase();
+            dest =
+              Array.from(nextSourcesMap.values()).find(
+                (cand) =>
+                  cand.id !== current!.id &&
+                  cand.fiscalYear === current!.fiscalYear &&
+                  (cand.code.trim().toLowerCase() === lowerTarget ||
+                    cand.activityName.trim().toLowerCase() === lowerTarget ||
+                    lowerTarget.includes(cand.code.trim().toLowerCase()))
+              ) ?? null;
           }
-        }
-      }
-
-      const updatedSources = Array.from(updatedSourceIds)
-        .map((id) => nextSourcesMap.get(id))
-        .filter((x): x is BudgetSource => Boolean(x));
-
-      if (user) {
-        await commitCloudExcelImport({
-          uid: user.uid,
-          newSources,
-          updatedSources,
-          newSourceMovements: newMovs,
-          newBudgets: [],
-          updatedBudgets: [],
-          newQuotations: [],
-          updatedQuotations: [],
-          newRevisions: [],
-        });
-      }
-
-      setBudgetSources(Array.from(nextSourcesMap.values()));
-      if (newMovs.length > 0) {
-        setSourceMovements((prev) => [...newMovs, ...prev]);
-      }
-      const parts: string[] = [];
-      if (newSources.length > 0) parts.push(`${newSources.length} Budget Source baru`);
-      if (updatedSources.length > 0) parts.push(`${updatedSources.length} diperbarui`);
-      if (impact && (impact.requiresCheckSp || impact.requiresCheckAktual)) {
-        updateSyncReminder({
-          fiscalYear,
-          checkSp: impact.requiresCheckSp,
-          checkAktual: impact.requiresCheckAktual,
-          sourceLabel: 'Upload Budget Source',
-          headline:
-            impact.headline ||
-            'Budget Source berubah — cek kembali File SP dan File Aktual SP.',
-          details: impact.warnings.map((w) => w.title),
-          updatedAt: nowIso,
-        });
-      }
-      showToast(
-        'success',
-        parts.length > 0
-          ? `Budget Source berhasil diproses: ${parts.join(' · ')}.`
-          : 'Tidak ada perubahan baru pada Budget Source.'
-      );
-      setWorkspaceMode('hierarchy');
-      setActiveView('workspace');
-      return;
-    }
-
-    if (mode === 'SP') {
-      let movedCount = 0;
-      for (const row of actionableRows) {
-        if (row.action === 'CREATE') {
-          const matchedSource = row.matchedSourceId
-            ? budgetSources.find((s) => s.id === row.matchedSourceId)
-            : undefined;
-          const entry = buildBudgetEntryFromInput(
-            generateDocId('bgt'),
-            ownerId,
-            {
-              entryType: 'STANDARD',
-              budgetSourceId: matchedSource?.id ?? row.matchedSourceId ?? '',
-              sourceCategory: matchedSource?.sourceCategory ?? row.sourceCategory,
-              activityName: row.activityName,
-              category: 'SP',
-              vendor: 'Multi Vendor',
-              transactionDate: row.transactionDate,
-              budgetPeriodStart: row.budgetPeriodStart,
-              budgetPeriodEnd: row.budgetPeriodEnd,
-              spNumber: row.spNumber,
-              spAmount: row.amount,
-              quotationNumber: '',
-              poNumber: '',
-              eApprovalNumber: '',
-              actualAmount: 0,
-              pphRate: 5,
-              status: 'DRAFT',
-              notes: row.notes,
-            },
-            nowIso
-          );
-          if (entry.quarterNote) movedCount += 1;
-          newBudgets.push(entry);
-          nextBudgetsMap.set(entry.id, entry);
-        } else if (row.action === 'UPDATE' && row.matchedId) {
-          const current = nextBudgetsMap.get(row.matchedId);
-          if (!current) continue;
-          const nextName = row.activityName || current.activityName;
-          const nextDate = row.transactionDate || current.transactionDate;
-          const matchedSource = row.matchedSourceId
-            ? budgetSources.find((s) => s.id === row.matchedSourceId)
-            : undefined;
-          const { updatedEntry, revision } = applyBudgetRevision(
+          const res = applyBudgetSourceAdjustment({
             current,
-            generateDocId('rev'),
-            {
-              budgetSourceId: matchedSource?.id ?? row.matchedSourceId ?? current.budgetSourceId,
-              sourceCategory:
-                matchedSource?.sourceCategory ?? row.sourceCategory ?? current.sourceCategory,
-              activityName: nextName,
-              category: current.category || 'SP',
-              vendor: current.vendor || 'Multi Vendor',
-              transactionDate: nextDate,
-              budgetPeriodStart: row.budgetPeriodStart || current.budgetPeriodStart,
-              budgetPeriodEnd: row.budgetPeriodEnd || current.budgetPeriodEnd,
-              spNumber: row.spNumber || current.spNumber,
-              spAmount: row.amount > 0 ? row.amount : current.spAmount,
-              quotationNumber: current.quotationNumber,
-              poNumber: current.poNumber,
-              eApprovalNumber: current.eApprovalNumber,
-              actualAmount: current.eApprovalAmount,
-              pphRate: 5,
-              status: current.status,
-              notes: row.notes,
-              reason: row.reason || 'Top Up / Top Down SP via Upload Excel',
+            destinationSource: dest,
+            movementId: generateDocId('smv'),
+            destinationMovementId: dest ? generateDocId('smv') : undefined,
+            input: {
+              movementType,
+              amount: stepAmount,
+              destinationSourceId: dest?.id,
+              externalTargetLabel: !dest ? targetLabel : undefined,
+              reason: stepReason,
               changedBy: defaultChangedBy,
               source: 'EXCEL_UPLOAD',
-            },
-            nowIso
-          );
-          const withNote: BudgetEntry = {
-            ...updatedEntry,
-            quarterNote: updatedEntry.quarterNote || row.quarterNote || '',
-          };
-          if (resolveSpEffectiveQuarter(withNote).wasMovedByTitle) movedCount += 1;
-          nextBudgetsMap.set(withNote.id, withNote);
-          updatedBudgetIds.add(withNote.id);
-          newRevisions.push(revision);
-        }
-      }
-
-      const updatedBudgets = Array.from(updatedBudgetIds)
-        .map((id) => nextBudgetsMap.get(id))
-        .filter((x): x is BudgetEntry => Boolean(x));
-      if (user) {
-        await commitCloudExcelImport({
-          uid: user.uid,
-          newBudgets,
-          updatedBudgets,
-          newQuotations: [],
-          updatedQuotations: [],
-          newRevisions,
-        });
-      }
-      setBudgets(Array.from(nextBudgetsMap.values()));
-      if (newRevisions.length > 0) {
-        setRevisions((prev) => [...newRevisions, ...prev]);
-      }
-
-      const summaryParts: string[] = [];
-      if (newBudgets.length > 0) summaryParts.push(`${newBudgets.length} SP baru`);
-      if (newRevisions.length > 0) summaryParts.push(`${newRevisions.length} SP diperbarui`);
-      if (movedCount > 0) summaryParts.push(`${movedCount} pindah Q otomatis`);
-
-      if (impact?.requiresCheckAktual) {
-        updateSyncReminder({
-          fiscalYear,
-          checkSp: false,
-          checkAktual: true,
-          sourceLabel: 'Upload File SP',
-          headline: impact.headline || 'File SP berubah — cek kembali File Aktual SP.',
-          details: impact.warnings.map((w) => w.title),
-          updatedAt: nowIso,
-        });
-      } else if (syncReminder && syncReminder.fiscalYear === fiscalYear && syncReminder.checkSp) {
-        if (syncReminder.checkAktual) {
-          updateSyncReminder({
-            ...syncReminder,
-            checkSp: false,
-            updatedAt: nowIso,
-          });
-        } else {
-          updateSyncReminder(null);
-        }
-      }
-
-      showToast(
-        'success',
-        summaryParts.length > 0
-          ? `File SP berhasil diproses: ${summaryParts.join(' · ')}.`
-          : 'Tidak ada perubahan baru pada File SP.'
-      );
-      setWorkspaceMode('hierarchy');
-      setActiveView('workspace');
-      return;
-    }
-
-    if (mode === 'BPH') {
-      const nextBphItemsMap = new Map(bphItems.map((it) => [it.id, { ...it }]));
-      const newBphItems: BphLineItem[] = [];
-      const updatedBphItemIds = new Set<string>();
-      const touchedBphParentIds = new Set<string>();
-      const createdParentByKey = new Map<string, BudgetEntry>();
-      const oldParentSnapshots = new Map<string, BudgetEntry>();
-
-      for (const row of actionableRows) {
-        const rate: BphPphRate =
-          row.pphRate === 2 || row.pphRate === 2.5 || row.pphRate === 5 ? row.pphRate : 5;
-        const basicPrice = row.basicPrice ?? row.amount;
-        const cogs = row.cogs ?? 0;
-        const recipientType = row.recipientType ?? (rate === 2 ? 'PERUSAHAAN_LEMBAGA' : 'PRIBADI');
-        const recipientName = row.recipientName || row.vendor;
-
-        if (row.action === 'CREATE') {
-          let parent: BudgetEntry | undefined = row.matchedParentBphId
-            ? nextBudgetsMap.get(row.matchedParentBphId)
-            : undefined;
-          const groupKey = `${row.activityName.trim().toLowerCase()}|${row.transactionDate}`;
-          if (!parent) {
-            parent = createdParentByKey.get(groupKey);
-          }
-
-          if (!parent) {
-            parent = buildBudgetEntryFromInput(
-              generateDocId('bgt'),
-              ownerId,
-              {
-                entryType: 'BPH',
-                activityName: row.activityName,
-                category: 'Sponsor Produk BPH',
-                vendor: recipientName,
-                transactionDate: row.transactionDate,
-                budgetPeriodStart: row.transactionDate,
-                budgetPeriodEnd: row.transactionDate,
-                spNumber: '',
-                spAmount: 0,
-                quotationNumber: '',
-                poNumber: '',
-                eApprovalNumber: row.eApprovalNumber,
-                actualAmount: basicPrice,
-                pphRate: rate,
-                cogs,
-                basicPrice,
-                recipientType,
-                recipientName,
-                npwp: row.npwp ?? '',
-                ktp: row.ktp ?? '',
-                address: row.address ?? '',
-                productName: row.productName ?? '',
-                qty: row.qty ?? 1,
-                status: resolveStatusFromLabel(row.statusLabel),
-                notes: row.notes,
-              },
-              nowIso
-            );
-            newBudgets.push(parent);
-            nextBudgetsMap.set(parent.id, parent);
-            createdParentByKey.set(groupKey, parent);
-          } else if (!oldParentSnapshots.has(parent.id) && !newBudgets.some((b) => b.id === parent!.id)) {
-            oldParentSnapshots.set(parent.id, { ...parent });
-          }
-
-          const newItem = buildBphLineItemFromInput({
-            id: generateDocId('bpi'),
-            ownerId,
-            bphId: parent.id,
-            fiscalYear: parent.fiscalYear,
-            input: {
-              recipientType,
-              recipientName,
-              npwp: row.npwp ?? '',
-              ktp: row.ktp ?? '',
-              address: row.address ?? '',
-              productName: row.productName ?? '',
-              qty: row.qty ?? 1,
-              cogs,
-              basicPrice,
-              pphRate: rate,
+              activityName: row.activityName || current.activityName,
+              sourceCategory: row.sourceCategory ?? current.sourceCategory,
+              quarter: row.quarter ?? current.quarter,
+              notes: row.notes,
             },
             timestampIso: nowIso,
           });
-          newBphItems.push(newItem);
-          nextBphItemsMap.set(newItem.id, newItem);
-          touchedBphParentIds.add(parent.id);
-        } else if (row.action === 'UPDATE' && row.matchedParentBphId) {
-          const parent = nextBudgetsMap.get(row.matchedParentBphId);
-          if (!parent) continue;
-          if (!oldParentSnapshots.has(parent.id)) {
-            oldParentSnapshots.set(parent.id, { ...parent });
+          current = res.updatedSource;
+          nextSourcesMap.set(current.id, current);
+          updatedSourceIds.add(current.id);
+          newMovs.push(res.movement);
+          if (res.updatedDestination && res.destinationMovement) {
+            nextSourcesMap.set(res.updatedDestination.id, res.updatedDestination);
+            updatedSourceIds.add(res.updatedDestination.id);
+            newMovs.push(res.destinationMovement);
           }
+        };
 
-          const existingItemId = row.matchedBphItemId;
-          const existingItem =
-            existingItemId && !existingItemId.endsWith('-legacy')
-              ? nextBphItemsMap.get(existingItemId)
-              : undefined;
-
-          if (existingItem) {
-            const rebuilt = buildBphLineItemFromInput({
-              id: existingItem.id,
-              ownerId,
-              bphId: parent.id,
-              fiscalYear: parent.fiscalYear,
-              input: {
-                recipientType,
-                recipientName: recipientName || existingItem.recipientName,
-                npwp: row.npwp ?? existingItem.npwp,
-                ktp: row.ktp ?? existingItem.ktp,
-                address: row.address ?? existingItem.address,
-                productName: row.productName ?? existingItem.productName,
-                qty: row.qty ?? existingItem.qty,
-                cogs: row.cogs ?? existingItem.cogs,
-                basicPrice: basicPrice > 0 ? basicPrice : existingItem.basicPrice,
-                pphRate: rate,
-              },
-              timestampIso: nowIso,
-              createdAtIso: existingItem.createdAt,
-            });
-            nextBphItemsMap.set(rebuilt.id, rebuilt);
-            updatedBphItemIds.add(rebuilt.id);
-          } else {
-            const migrated = buildBphLineItemFromInput({
-              id: generateDocId('bpi'),
-              ownerId,
-              bphId: parent.id,
-              fiscalYear: parent.fiscalYear,
-              input: {
-                recipientType,
-                recipientName,
-                npwp: row.npwp ?? '',
-                ktp: row.ktp ?? '',
-                address: row.address ?? '',
-                productName: row.productName ?? '',
-                qty: row.qty ?? 1,
-                cogs,
-                basicPrice,
-                pphRate: rate,
-              },
-              timestampIso: nowIso,
-            });
-            newBphItems.push(migrated);
-            nextBphItemsMap.set(migrated.id, migrated);
+        if (addVal > 0 || reduceVal > 0 || transferVal > 0) {
+          if (addVal > 0) {
+            applyStep('TOP_UP', addVal, row.reason || 'Tambah budget via Upload Excel');
           }
-          touchedBphParentIds.add(parent.id);
-        }
-      }
-
-      const allNextBphItems = Array.from(nextBphItemsMap.values());
-      for (const parentId of touchedBphParentIds) {
-        const parent = nextBudgetsMap.get(parentId);
-        if (!parent) continue;
-        const parentItems = allNextBphItems.filter((it) => it.bphId === parentId);
-        const synced = syncParentBphTotalsFromItems(parent, parentItems, nowIso);
-        const isBrandNew = newBudgets.some((b) => b.id === parentId);
-        if (isBrandNew) {
-          const idx = newBudgets.findIndex((b) => b.id === parentId);
-          if (idx >= 0) newBudgets[idx] = synced;
-          nextBudgetsMap.set(parentId, synced);
+          if (reduceVal > 0) {
+            applyStep('TOP_DOWN', reduceVal, row.reason || 'Kurangi budget via Upload Excel');
+          }
+          if (transferVal > 0) {
+            applyStep(
+              'TRANSFER_OUT',
+              transferVal,
+              row.reason || 'Pindah keluar budget via Upload Excel',
+              row.transferTargetName || 'Pos Luar / Realokasi Eksternal'
+            );
+          }
         } else {
-          const snap = oldParentSnapshots.get(parentId) ?? parent;
-          const nextRevNum = snap.revisionCount + 1;
-          const finalSynced: BudgetEntry = { ...synced, revisionCount: nextRevNum };
-          nextBudgetsMap.set(parentId, finalSynced);
-          updatedBudgetIds.add(parentId);
-          newRevisions.push({
-            id: generateDocId('rev'),
-            ownerId,
-            budgetId: parentId,
-            targetType: 'BPH',
-            targetId: parentId,
-            revisionNumber: nextRevNum,
-            oldActivityName: snap.activityName,
-            newActivityName: finalSynced.activityName,
-            oldVendor: snap.vendor,
-            newVendor: finalSynced.vendor,
-            oldSpAmount: 0,
-            newSpAmount: 0,
-            oldActualAmount: snap.eApprovalAmount,
-            newActualAmount: finalSynced.eApprovalAmount,
-            oldPphRate: snap.pphRate,
-            newPphRate: finalSynced.pphRate,
-            oldPphAmount: snap.pphAmount,
-            newPphAmount: finalSynced.pphAmount,
-            oldPeriodEnd: snap.budgetPeriodEnd,
-            newPeriodEnd: finalSynced.budgetPeriodEnd,
-            oldStatus: snap.status,
-            newStatus: finalSynced.status,
-            reason: 'Pembaruan BPH via Upload Excel',
-            syncSummary: `Upload Excel BPH (${parentItems.length} penerima/produk)`,
-            source: 'EXCEL_UPLOAD',
-            changedBy: defaultChangedBy,
-            changedAt: nowIso,
-          });
+          const directDelta = row.amount - current.currentAmount;
+          if (directDelta > 0) {
+            applyStep('TOP_UP', directDelta, row.reason || 'Penyesuaian Budget Approval via Excel');
+          } else if (directDelta < 0) {
+            applyStep(
+              'TOP_DOWN',
+              Math.abs(directDelta),
+              row.reason || 'Penyesuaian Budget Approval via Excel'
+            );
+          } else {
+            applyStep('TOP_UP', 0, row.reason || 'Pembaruan detail Source Budget via Excel');
+          }
         }
       }
-
-      const updatedBudgets = Array.from(updatedBudgetIds)
-        .map((id) => nextBudgetsMap.get(id))
-        .filter((x): x is BudgetEntry => Boolean(x));
-      const updatedBphItems = Array.from(updatedBphItemIds)
-        .map((id) => nextBphItemsMap.get(id))
-        .filter((x): x is BphLineItem => Boolean(x));
-
-      if (user) {
-        await commitCloudExcelImport({
-          uid: user.uid,
-          newBudgets,
-          updatedBudgets,
-          newBphItems,
-          updatedBphItems,
-          newQuotations: [],
-          updatedQuotations: [],
-          newRevisions,
-        });
-      }
-      setBudgets(Array.from(nextBudgetsMap.values()));
-      setBphItems(allNextBphItems);
-      if (newRevisions.length > 0) {
-        setRevisions((prev) => [...newRevisions, ...prev]);
-      }
-
-      const summaryParts: string[] = [];
-      if (newBphItems.length > 0) summaryParts.push(`${newBphItems.length} item BPH baru`);
-      if (updatedBphItems.length > 0) summaryParts.push(`${updatedBphItems.length} diperbarui`);
-      showToast(
-        'success',
-        summaryParts.length > 0
-          ? `File BPH diproses: ${summaryParts.join(' & ')}.`
-          : 'Tidak ada perubahan baru pada File BPH.'
-      );
-      setActiveView('bph');
-      return;
     }
 
-    // Mode: QUOTATION (File Aktual)
-    const touchedParentIds = new Set<string>();
-    for (const row of actionableRows) {
-      if (row.action === 'CREATE' && row.matchedParentSpId) {
-        const parentSp = nextBudgetsMap.get(row.matchedParentSpId);
-        if (!parentSp) continue;
+    /* ---------- 2. SHEET 2: SP ---------- */
+    const spRows = parsed.sheets.SP.rows.filter(
+      (r) => r.action === 'CREATE' || r.action === 'UPDATE'
+    );
+    let movedCount = 0;
+    for (const row of spRows) {
+      const resolvedSourceId = row.matchedSourceId
+        ? (tempSourceIdMap.get(row.matchedSourceId) ?? row.matchedSourceId)
+        : '';
+      const matchedSource = resolvedSourceId ? nextSourcesMap.get(resolvedSourceId) : undefined;
+
+      if (row.action === 'CREATE') {
+        const realSpId = generateDocId('bgt');
+        const entry = buildBudgetEntryFromInput(
+          realSpId,
+          ownerId,
+          {
+            entryType: 'STANDARD',
+            budgetSourceId: matchedSource?.id ?? resolvedSourceId,
+            sourceCategory: matchedSource?.sourceCategory ?? row.sourceCategory,
+            activityName: row.activityName,
+            category: 'SP',
+            vendor: 'Multi Vendor',
+            transactionDate: row.transactionDate,
+            budgetPeriodStart: row.budgetPeriodStart,
+            budgetPeriodEnd: row.budgetPeriodEnd,
+            spNumber: row.spNumber,
+            spAmount: row.amount,
+            quotationNumber: '',
+            poNumber: '',
+            eApprovalNumber: '',
+            actualAmount: 0,
+            pphRate: 5,
+            status: 'DRAFT',
+            notes: row.notes,
+          },
+          nowIso
+        );
+        if (entry.quarterNote) movedCount += 1;
+        tempSpIdMap.set(`__new_sp_${row.rowNumber}`, realSpId);
+        newBudgets.push(entry);
+        nextBudgetsMap.set(entry.id, entry);
+      } else if (row.action === 'UPDATE' && row.matchedId) {
+        const current = nextBudgetsMap.get(row.matchedId);
+        if (!current) continue;
+        const { updatedEntry, revision } = applyBudgetRevision(
+          current,
+          generateDocId('rev'),
+          {
+            budgetSourceId: (matchedSource?.id ?? resolvedSourceId) || current.budgetSourceId,
+            sourceCategory:
+              matchedSource?.sourceCategory ?? row.sourceCategory ?? current.sourceCategory,
+            activityName: row.activityName || current.activityName,
+            category: current.category || 'SP',
+            vendor: current.vendor || 'Multi Vendor',
+            transactionDate: row.transactionDate || current.transactionDate,
+            budgetPeriodStart: row.budgetPeriodStart || current.budgetPeriodStart,
+            budgetPeriodEnd: row.budgetPeriodEnd || current.budgetPeriodEnd,
+            spNumber: row.spNumber || current.spNumber,
+            spAmount: row.amount > 0 ? row.amount : current.spAmount,
+            quotationNumber: current.quotationNumber,
+            poNumber: current.poNumber,
+            eApprovalNumber: current.eApprovalNumber,
+            actualAmount: current.eApprovalAmount,
+            pphRate: 5,
+            status: current.status,
+            notes: row.notes,
+            reason: row.reason || 'Top Up / Top Down SP via Upload Excel',
+            changedBy: defaultChangedBy,
+            source: 'EXCEL_UPLOAD',
+          },
+          nowIso
+        );
+        const withNote: BudgetEntry = {
+          ...updatedEntry,
+          quarterNote: updatedEntry.quarterNote || row.quarterNote || '',
+        };
+        if (resolveSpEffectiveQuarter(withNote).wasMovedByTitle) movedCount += 1;
+        nextBudgetsMap.set(withNote.id, withNote);
+        updatedBudgetIds.add(withNote.id);
+        newRevisions.push(revision);
+      }
+    }
+
+    /* ---------- 3. SHEET 3: ACTUAL (QUOTATION) ---------- */
+    const qtnRows = parsed.sheets.QUOTATION.rows.filter(
+      (r) => r.action === 'CREATE' || r.action === 'UPDATE'
+    );
+    const touchedSpParentIds = new Set<string>();
+    for (const row of qtnRows) {
+      const resolvedParentSpId = row.matchedParentSpId
+        ? (tempSpIdMap.get(row.matchedParentSpId) ?? row.matchedParentSpId)
+        : '';
+      if (!resolvedParentSpId) continue;
+      const parentSp = nextBudgetsMap.get(resolvedParentSpId);
+      if (!parentSp) continue;
+
+      if (row.action === 'CREATE') {
         const item = buildQuotationItemFromInput(
           generateDocId('qtn'),
           ownerId,
@@ -1506,19 +1331,16 @@ function BudgetMonitorApp() {
         );
         newQuotations.push(item);
         nextQuotationsMap.set(item.id, item);
-        touchedParentIds.add(parentSp.id);
-      } else if (row.action === 'UPDATE' && row.matchedId && row.matchedParentSpId) {
+        touchedSpParentIds.add(parentSp.id);
+      } else if (row.action === 'UPDATE' && row.matchedId) {
         const currentItem = nextQuotationsMap.get(row.matchedId);
-        const parentSp = nextBudgetsMap.get(row.matchedParentSpId);
-        if (!currentItem || !parentSp) continue;
-
+        if (!currentItem) continue;
         const spItems = Array.from(nextQuotationsMap.values()).filter(
           (q) => q.spId === parentSp.id
         );
         const nextStatus = row.statusLabel
           ? resolveStatusFromLabel(row.statusLabel)
           : currentItem.status;
-
         const { updatedItem, updatedParentSp, revision } = applyQuotationRevision(
           currentItem,
           parentSp,
@@ -1545,72 +1367,287 @@ function BudgetMonitorApp() {
         nextQuotationsMap.set(updatedItem.id, updatedItem);
         updatedQuotationIds.add(updatedItem.id);
         nextBudgetsMap.set(updatedParentSp.id, updatedParentSp);
-        updatedBudgetIds.add(updatedParentSp.id);
+        if (!newBudgets.some((b) => b.id === updatedParentSp.id)) {
+          updatedBudgetIds.add(updatedParentSp.id);
+        } else {
+          const idx = newBudgets.findIndex((b) => b.id === updatedParentSp.id);
+          if (idx >= 0) newBudgets[idx] = updatedParentSp;
+        }
         newRevisions.push(revision);
       }
     }
 
-    if (touchedParentIds.size > 0) {
+    if (touchedSpParentIds.size > 0) {
       const allNextQtns = Array.from(nextQuotationsMap.values());
-      for (const spId of touchedParentIds) {
+      for (const spId of touchedSpParentIds) {
         const parentSp = nextBudgetsMap.get(spId);
         if (!parentSp) continue;
         const synced = syncParentSpTotalsFromItems(parentSp, allNextQtns, nowIso);
         nextBudgetsMap.set(spId, synced);
-        updatedBudgetIds.add(spId);
+        const newIdx = newBudgets.findIndex((b) => b.id === spId);
+        if (newIdx >= 0) {
+          newBudgets[newIdx] = synced;
+        } else {
+          updatedBudgetIds.add(spId);
+        }
       }
     }
 
+    /* ---------- 4. SHEET 4: BPH ---------- */
+    const bphRows = parsed.sheets.BPH.rows.filter(
+      (r) => r.action === 'CREATE' || r.action === 'UPDATE'
+    );
+    const touchedBphParentIds = new Set<string>();
+    const createdBphParentByKey = new Map<string, BudgetEntry>();
+    const oldBphSnapshots = new Map<string, BudgetEntry>();
+
+    for (const row of bphRows) {
+      const rate: BphPphRate =
+        row.pphRate === 2 || row.pphRate === 2.5 || row.pphRate === 5 ? row.pphRate : 5;
+      const basicPrice = row.basicPrice ?? row.amount;
+      const cogs = row.cogs ?? 0;
+      const recipientType = row.recipientType ?? (rate === 2 ? 'PERUSAHAAN_LEMBAGA' : 'PRIBADI');
+      const recipientName = row.recipientName || row.vendor;
+
+      if (row.action === 'CREATE') {
+        let parent: BudgetEntry | undefined = row.matchedParentBphId
+          ? nextBudgetsMap.get(row.matchedParentBphId)
+          : undefined;
+        const groupKey = `${row.activityName.trim().toLowerCase()}|${row.transactionDate}`;
+        if (!parent) parent = createdBphParentByKey.get(groupKey);
+
+        if (!parent) {
+          parent = buildBudgetEntryFromInput(
+            generateDocId('bgt'),
+            ownerId,
+            {
+              entryType: 'BPH',
+              activityName: row.activityName,
+              category: 'Sponsor Produk BPH',
+              vendor: recipientName,
+              transactionDate: row.transactionDate,
+              budgetPeriodStart: row.transactionDate,
+              budgetPeriodEnd: row.transactionDate,
+              spNumber: '',
+              spAmount: 0,
+              quotationNumber: '',
+              poNumber: '',
+              eApprovalNumber: row.eApprovalNumber,
+              actualAmount: basicPrice,
+              pphRate: rate,
+              cogs,
+              basicPrice,
+              recipientType,
+              recipientName,
+              npwp: row.npwp ?? '',
+              ktp: row.ktp ?? '',
+              address: row.address ?? '',
+              productName: row.productName ?? '',
+              qty: row.qty ?? 1,
+              status: resolveStatusFromLabel(row.statusLabel),
+              notes: row.notes,
+            },
+            nowIso
+          );
+          newBudgets.push(parent);
+          nextBudgetsMap.set(parent.id, parent);
+          createdBphParentByKey.set(groupKey, parent);
+        } else if (
+          !oldBphSnapshots.has(parent.id) &&
+          !newBudgets.some((b) => b.id === parent!.id)
+        ) {
+          oldBphSnapshots.set(parent.id, { ...parent });
+        }
+
+        const newItem = buildBphLineItemFromInput({
+          id: generateDocId('bpi'),
+          ownerId,
+          bphId: parent.id,
+          fiscalYear: parent.fiscalYear,
+          input: {
+            recipientType,
+            recipientName,
+            npwp: row.npwp ?? '',
+            ktp: row.ktp ?? '',
+            address: row.address ?? '',
+            productName: row.productName ?? '',
+            qty: row.qty ?? 1,
+            cogs,
+            basicPrice,
+            pphRate: rate,
+          },
+          timestampIso: nowIso,
+        });
+        newBphItems.push(newItem);
+        nextBphItemsMap.set(newItem.id, newItem);
+        touchedBphParentIds.add(parent.id);
+      } else if (row.action === 'UPDATE' && row.matchedParentBphId) {
+        const parent = nextBudgetsMap.get(row.matchedParentBphId);
+        if (!parent) continue;
+        if (!oldBphSnapshots.has(parent.id)) oldBphSnapshots.set(parent.id, { ...parent });
+
+        const existingItemId = row.matchedBphItemId;
+        const existingItem =
+          existingItemId && !existingItemId.endsWith('-legacy')
+            ? nextBphItemsMap.get(existingItemId)
+            : undefined;
+
+        if (existingItem) {
+          const rebuilt = buildBphLineItemFromInput({
+            id: existingItem.id,
+            ownerId,
+            bphId: parent.id,
+            fiscalYear: parent.fiscalYear,
+            input: {
+              recipientType,
+              recipientName: recipientName || existingItem.recipientName,
+              npwp: row.npwp ?? existingItem.npwp,
+              ktp: row.ktp ?? existingItem.ktp,
+              address: row.address ?? existingItem.address,
+              productName: row.productName ?? existingItem.productName,
+              qty: row.qty ?? existingItem.qty,
+              cogs: row.cogs ?? existingItem.cogs,
+              basicPrice: basicPrice > 0 ? basicPrice : existingItem.basicPrice,
+              pphRate: rate,
+            },
+            timestampIso: nowIso,
+            createdAtIso: existingItem.createdAt,
+          });
+          nextBphItemsMap.set(rebuilt.id, rebuilt);
+          updatedBphItemIds.add(rebuilt.id);
+        } else {
+          const migrated = buildBphLineItemFromInput({
+            id: generateDocId('bpi'),
+            ownerId,
+            bphId: parent.id,
+            fiscalYear: parent.fiscalYear,
+            input: {
+              recipientType,
+              recipientName,
+              npwp: row.npwp ?? '',
+              ktp: row.ktp ?? '',
+              address: row.address ?? '',
+              productName: row.productName ?? '',
+              qty: row.qty ?? 1,
+              cogs,
+              basicPrice,
+              pphRate: rate,
+            },
+            timestampIso: nowIso,
+          });
+          newBphItems.push(migrated);
+          nextBphItemsMap.set(migrated.id, migrated);
+        }
+        touchedBphParentIds.add(parent.id);
+      }
+    }
+
+    const allNextBphItems = Array.from(nextBphItemsMap.values());
+    for (const parentId of touchedBphParentIds) {
+      const parent = nextBudgetsMap.get(parentId);
+      if (!parent) continue;
+      const parentItems = allNextBphItems.filter((it) => it.bphId === parentId);
+      const synced = syncParentBphTotalsFromItems(parent, parentItems, nowIso);
+      const newIdx = newBudgets.findIndex((b) => b.id === parentId);
+      if (newIdx >= 0) {
+        newBudgets[newIdx] = synced;
+        nextBudgetsMap.set(parentId, synced);
+      } else {
+        const snap = oldBphSnapshots.get(parentId) ?? parent;
+        const nextRevNum = snap.revisionCount + 1;
+        const finalSynced: BudgetEntry = { ...synced, revisionCount: nextRevNum };
+        nextBudgetsMap.set(parentId, finalSynced);
+        updatedBudgetIds.add(parentId);
+        newRevisions.push({
+          id: generateDocId('rev'),
+          ownerId,
+          budgetId: parentId,
+          targetType: 'BPH',
+          targetId: parentId,
+          revisionNumber: nextRevNum,
+          oldActivityName: snap.activityName,
+          newActivityName: finalSynced.activityName,
+          oldVendor: snap.vendor,
+          newVendor: finalSynced.vendor,
+          oldSpAmount: 0,
+          newSpAmount: 0,
+          oldActualAmount: snap.eApprovalAmount,
+          newActualAmount: finalSynced.eApprovalAmount,
+          oldPphRate: snap.pphRate,
+          newPphRate: finalSynced.pphRate,
+          oldPphAmount: snap.pphAmount,
+          newPphAmount: finalSynced.pphAmount,
+          oldPeriodEnd: snap.budgetPeriodEnd,
+          newPeriodEnd: finalSynced.budgetPeriodEnd,
+          oldStatus: snap.status,
+          newStatus: finalSynced.status,
+          reason: 'Pembaruan BPH via Upload Excel 4 Sheet',
+          syncSummary: `Upload Excel BPH (${parentItems.length} penerima/produk)`,
+          source: 'EXCEL_UPLOAD',
+          changedBy: defaultChangedBy,
+          changedAt: nowIso,
+        });
+      }
+    }
+
+    const updatedSources = Array.from(updatedSourceIds)
+      .map((id) => nextSourcesMap.get(id))
+      .filter((x): x is BudgetSource => Boolean(x));
     const updatedBudgets = Array.from(updatedBudgetIds)
       .map((id) => nextBudgetsMap.get(id))
       .filter((x): x is BudgetEntry => Boolean(x));
     const updatedQuotations = Array.from(updatedQuotationIds)
       .map((id) => nextQuotationsMap.get(id))
       .filter((x): x is QuotationItem => Boolean(x));
+    const updatedBphItems = Array.from(updatedBphItemIds)
+      .map((id) => nextBphItemsMap.get(id))
+      .filter((x): x is BphLineItem => Boolean(x));
 
     if (user) {
       await commitCloudExcelImport({
         uid: user.uid,
+        newSources,
+        updatedSources,
+        newSourceMovements: newMovs,
         newBudgets,
         updatedBudgets,
+        newBphItems,
+        updatedBphItems,
         newQuotations,
         updatedQuotations,
         newRevisions,
       });
     }
 
+    setBudgetSources(Array.from(nextSourcesMap.values()));
+    if (newMovs.length > 0) setSourceMovements((prev) => [...newMovs, ...prev]);
     setBudgets(Array.from(nextBudgetsMap.values()));
     setQuotations(Array.from(nextQuotationsMap.values()));
-    if (newRevisions.length > 0) {
-      setRevisions((prev) => [...newRevisions, ...prev]);
-    }
+    setBphItems(allNextBphItems);
+    if (newRevisions.length > 0) setRevisions((prev) => [...newRevisions, ...prev]);
+
+    updateSyncReminder(null);
 
     const summaryParts: string[] = [];
-    if (newQuotations.length > 0)
-      summaryParts.push(`${newQuotations.length} aktual baru`);
-    if (updatedQuotations.length > 0)
-      summaryParts.push(`${updatedQuotations.length} revisi (PO & E-App ikut sinkron)`);
-
-    if (syncReminder && syncReminder.fiscalYear === fiscalYear && syncReminder.checkAktual) {
-      if (syncReminder.checkSp) {
-        updateSyncReminder({
-          ...syncReminder,
-          checkAktual: false,
-          updatedAt: nowIso,
-        });
-      } else {
-        updateSyncReminder(null);
-      }
+    if (newSources.length + updatedSources.length > 0) {
+      summaryParts.push(`${newSources.length + updatedSources.length} Budget Approval`);
     }
+    const spChangedTotal = spRows.length;
+    if (spChangedTotal > 0) summaryParts.push(`${spChangedTotal} SP`);
+    if (newQuotations.length + updatedQuotations.length > 0) {
+      summaryParts.push(`${newQuotations.length + updatedQuotations.length} Actual`);
+    }
+    if (newBphItems.length + updatedBphItems.length > 0) {
+      summaryParts.push(`${newBphItems.length + updatedBphItems.length} BPH`);
+    }
+    if (movedCount > 0) summaryParts.push(`${movedCount} pindah Q otomatis`);
 
     showToast(
       'success',
       summaryParts.length > 0
-        ? `File Aktual berhasil diproses: ${summaryParts.join(' & ')}.`
-        : 'Tidak ada perubahan baru pada File Aktual.'
+        ? `1 File Excel (4 Sheet) berhasil diterapkan: ${summaryParts.join(' · ')}.`
+        : 'Tidak ada perubahan baru pada file Excel.'
     );
-    setWorkspaceMode('hierarchy');
-    setActiveView('workspace');
   };
 
   const handleExportExcel = async () => {
@@ -1644,6 +1681,10 @@ function BudgetMonitorApp() {
         revisionTotalCount={fyRevisionCount}
         bphCount={fyBphCount}
         warningCount={warningCount}
+        isAdmin={isAdmin}
+        adminSession={adminSession}
+        onOpenAdminLogin={() => setShowAdminLoginModal(true)}
+        onAdminLogout={() => void handleAdminLogout()}
         user={user}
         authLoading={authLoading}
         onSignIn={handleSignIn}
@@ -1653,7 +1694,7 @@ function BudgetMonitorApp() {
       />
 
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Compact Colorful Top Bar */}
+        {/* Compact Top Bar */}
         <header className="h-16 bg-white border-b border-[#DCE3EC] px-4 sm:px-5 flex items-center justify-between gap-3 sticky top-0 z-30 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
@@ -1664,6 +1705,9 @@ function BudgetMonitorApp() {
             >
               <Menu className="w-5 h-5" />
             </button>
+            <div className="lg:hidden shrink-0">
+              <PanasonicLogo compact />
+            </div>
             <div className="min-w-0 flex items-baseline gap-2.5">
               <h1 className="font-display text-base sm:text-lg font-extrabold text-[#0F172A] tracking-tight truncate">
                 {VIEW_TITLES[activeView]}
@@ -1691,22 +1735,18 @@ function BudgetMonitorApp() {
               ))}
             </select>
 
-            <button
-              type="button"
-              onClick={() =>
-                openUploadHub(
-                  activeView === 'bph'
-                    ? 'BPH'
-                    : activeView === 'workspace'
-                      ? 'SOURCE'
-                      : 'SOURCE'
-                )
-              }
-              className="inline-flex items-center gap-1.5 h-9 px-3 text-sm font-bold text-[#0F766E] bg-[#ECFDF5] border border-[#99F6E4] hover:bg-[#D1FAE5] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Upload className="w-4 h-4 shrink-0" />
-              <span className="hidden lg:inline">Upload Excel</span>
-            </button>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() =>
+                  openUploadHub(activeView === 'bph' ? 'BPH' : 'SOURCE')
+                }
+                className="inline-flex items-center gap-1.5 h-9 px-3 text-sm font-bold text-[#0F766E] bg-[#ECFDF5] border border-[#99F6E4] hover:bg-[#D1FAE5] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Upload className="w-4 h-4 shrink-0" />
+                <span className="hidden lg:inline">Upload Excel</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -1720,51 +1760,70 @@ function BudgetMonitorApp() {
               </span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                setResetConfirmText('');
-                setShowResetModal(true);
-              }}
-              title="Hapus massal / Reset data dari 0"
-              aria-label="Reset data dari 0"
-              className="inline-flex items-center gap-1.5 h-9 px-2.5 text-sm font-semibold text-[#BE123C] bg-[#FFF1F2] border border-[#FECDD3] hover:bg-[#FFE4E6] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <RotateCcw className="w-4 h-4 shrink-0" />
-              <span className="hidden xl:inline">Reset</span>
-            </button>
+            {isAdmin ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setResetConfirmText('');
+                    setShowResetModal(true);
+                  }}
+                  title="Hapus massal / Reset data dari 0"
+                  aria-label="Reset data dari 0"
+                  className="inline-flex items-center gap-1.5 h-9 px-2.5 text-sm font-semibold text-[#BE123C] bg-[#FFF1F2] border border-[#FECDD3] hover:bg-[#FFE4E6] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <RotateCcw className="w-4 h-4 shrink-0" />
+                  <span className="hidden xl:inline">Reset</span>
+                </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                if (activeView === 'bph') {
-                  setAddModalSourceId(undefined);
-                  setAddModalType('BPH');
-                } else if (activeView === 'workspace') {
-                  setSourceModalState({ mode: 'CREATE', editingSource: null });
-                } else {
-                  setAddModalSourceId(undefined);
-                  setAddModalType('STANDARD');
-                }
-              }}
-              className="inline-flex items-center gap-1.5 h-9 px-3.5 text-sm font-bold text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
-            >
-              <Plus className="w-4 h-4 shrink-0" />
-              <span className="hidden sm:inline">
-                {activeView === 'bph'
-                  ? 'Tambah BPH'
-                  : activeView === 'workspace'
-                    ? 'Budget Source'
-                    : 'Tambah SP'}
-              </span>
-              <span className="sm:hidden">Tambah</span>
-            </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (activeView === 'bph') {
+                      setAddModalSourceId(undefined);
+                      setAddModalType('BPH');
+                    } else if (activeView === 'workspace') {
+                      setSourceModalState({ mode: 'CREATE', editingSource: null });
+                    } else {
+                      setAddModalSourceId(undefined);
+                      setAddModalType('STANDARD');
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 h-9 px-3.5 text-sm font-bold text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
+                >
+                  <Plus className="w-4 h-4 shrink-0" />
+                  <span className="hidden sm:inline">
+                    {activeView === 'bph'
+                      ? 'Tambah BPH'
+                      : activeView === 'workspace'
+                        ? 'Budget Source'
+                        : 'Tambah SP'}
+                  </span>
+                  <span className="sm:hidden">Tambah</span>
+                </button>
+              </>
+            ) : (
+              <div className="flex items-center gap-2">
+                <span className="hidden md:inline-flex items-center gap-1.5 h-9 px-2.5 text-xs font-bold text-[#475569] bg-[#F8FAFC] border border-[#DCE3EC] rounded-lg whitespace-nowrap">
+                  <Eye className="w-3.5 h-3.5 text-[#64748B]" />
+                  Non-Admin
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowAdminLoginModal(true)}
+                  className="inline-flex items-center gap-1.5 h-9 px-3.5 text-sm font-bold text-white bg-[#0041C0] hover:bg-[#003299] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer shadow-xs"
+                >
+                  <Lock className="w-3.5 h-3.5 shrink-0" />
+                  <span>Login Admin</span>
+                </button>
+              </div>
+            )}
           </div>
         </header>
 
         {/* Main Workspace Viewport */}
         <main className="flex-1 p-3.5 sm:p-4 max-w-[1440px] w-full mx-auto space-y-3.5">
-          {!cloudLoading && budgets.length === 0 && budgetSources.length === 0 && (
+          {isAdmin && !cloudLoading && budgets.length === 0 && budgetSources.length === 0 && (
             <div className="bg-white border border-[#DCE3EC] rounded-xl p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
               <div className="space-y-0.5">
                 <div className="text-sm font-bold text-[#172033]">
@@ -1772,8 +1831,8 @@ function BudgetMonitorApp() {
                 </div>
                 <p className="text-xs text-[#475569]">
                   {user
-                    ? 'Mulai dengan mengunggah Budget Approval, tambah manual, atau muat contoh FY2026 ke cloud.'
-                    : 'Tambah Budget Approval, unggah file Excel, atau muat contoh data FY2026.'}
+                    ? 'Mulai dengan mengunggah 1 File Excel (4 Sheet), tambah manual, atau muat contoh FY2026 ke cloud.'
+                    : 'Tambah Budget Approval, unggah 1 File Excel (4 Sheet), atau muat contoh data FY2026.'}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -1783,7 +1842,7 @@ function BudgetMonitorApp() {
                   className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-semibold text-[#1F6E5C] bg-[#EAF6F2] border border-[#BCE0D5] hover:bg-[#DDF0E9] rounded-lg cursor-pointer"
                 >
                   <Upload className="w-3.5 h-3.5" />
-                  Upload Budget Approval
+                  Upload Excel (4 Sheet)
                 </button>
                 {user ? (
                   <>
@@ -1836,6 +1895,7 @@ function BudgetMonitorApp() {
               entries={budgets}
               quotations={quotations}
               revisions={revisions}
+              readOnly={readOnly}
               syncReminder={syncReminder}
               onDismissSyncReminder={() => updateSyncReminder(null)}
               onOpenUploadStep={(mode) => openUploadHub(mode)}
@@ -1861,6 +1921,7 @@ function BudgetMonitorApp() {
               entries={budgets}
               quotations={quotations}
               revisions={revisions}
+              readOnly={readOnly}
               initialMode={workspaceMode}
               initialQuarterFilter={spQuarterFilter}
               syncReminder={syncReminder}
@@ -1895,6 +1956,7 @@ function BudgetMonitorApp() {
               entries={budgets}
               bphItems={bphItems}
               summary={summary}
+              readOnly={readOnly}
               onOpenAddBph={() => {
                 setAddModalSourceId(undefined);
                 setAddModalType('BPH');
@@ -1970,6 +2032,12 @@ function BudgetMonitorApp() {
                 />
               )}
             </div>
+          ) : activeView === 'admin' && isAdmin ? (
+            <AdminPanelView
+              adminSession={adminSession}
+              onOpenAdminLogin={() => setShowAdminLoginModal(true)}
+              onSessionExpired={() => setAdminSession(null)}
+            />
           ) : (
             <RevisionLogView
               entries={budgets}
@@ -1978,11 +2046,51 @@ function BudgetMonitorApp() {
               onOpenHistory={(entry) => setHistoryEntry(entry)}
             />
           )}
+
+          {/* Transparent, Optional Location Permission Notice (Never Hidden or Covert) */}
+          {locationOptInState === 'idle' && (
+            <div className="pt-2">
+              <div className="rounded-xl border border-[#DCE3EC] bg-white px-4 py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs text-[#475569]">
+                <div className="flex items-center gap-2">
+                  <MapPin className="w-4 h-4 text-[#0041C0] shrink-0" />
+                  <span>
+                    Opsional: Bagikan lokasi wilayah akses Anda untuk statistik kunjungan Panel Admin.
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleRequestAccurateLocation}
+                    className="px-3 py-1.5 font-bold text-[#0041C0] bg-[#EEF4FF] border border-[#B8D0FF] hover:bg-[#DBEAFE] rounded-lg cursor-pointer whitespace-nowrap"
+                  >
+                    Izinkan Lokasi
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLocationOptInState('dismissed')}
+                    className="px-2.5 py-1.5 font-semibold text-[#64748B] hover:text-[#0F172A] rounded-lg cursor-pointer whitespace-nowrap"
+                  >
+                    Lewati
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </main>
       </div>
 
-      {/* Add / Adjust Source Budget Modal */}
-      {sourceModalState && (
+      {/* Admin Login Modal */}
+      <AdminLoginModal
+        open={showAdminLoginModal}
+        onClose={() => setShowAdminLoginModal(false)}
+        onAuthenticated={(session) => {
+          setAdminSession(session);
+          showToast('success', `Berhasil masuk sebagai Admin (${session.username}).`);
+        }}
+      />
+
+      {/* Add / Adjust Source Budget Modal (Admin Only) */}
+      {isAdmin && sourceModalState && (
         <SourceBudgetModal
           mode={sourceModalState.mode}
           fiscalYear={fiscalYear}
@@ -1995,8 +2103,8 @@ function BudgetMonitorApp() {
         />
       )}
 
-      {/* Add SP / BPH Modal */}
-      {addModalType && (
+      {/* Add SP / BPH Modal (Admin Only) */}
+      {isAdmin && addModalType && (
         <EntryFormModal
           fiscalYear={fiscalYear}
           budgetSources={budgetSources}
@@ -2014,26 +2122,28 @@ function BudgetMonitorApp() {
         />
       )}
 
-      {/* Excel Upload / Download Hub (4 files: Budget Source, SP, Aktual, BPH) */}
-      <ExcelUploadModal
-        open={showUploadModal}
-        initialMode={uploadInitialMode}
-        fiscalYear={fiscalYear}
-        existingSources={budgetSources}
-        existingSpEntries={existingSpEntries}
-        existingQuotations={quotations}
-        existingBphEntries={existingBphEntries}
-        existingBphItems={bphItems}
-        syncReminder={syncReminder}
-        onDismissReminder={() => updateSyncReminder(null)}
-        onClose={() => setShowUploadModal(false)}
-        onImport={handleExcelImport}
-        onExportReport={handleExportExcel}
-        onNotice={(msg) => showToast('success', msg)}
-      />
+      {/* Unified 1-File 4-Sheet Excel Upload / Download Modal (Admin Only) */}
+      {isAdmin && (
+        <ExcelUploadModal
+          open={showUploadModal}
+          initialMode={uploadInitialMode}
+          fiscalYear={fiscalYear}
+          existingSources={budgetSources}
+          existingSpEntries={existingSpEntries}
+          existingQuotations={quotations}
+          existingBphEntries={existingBphEntries}
+          existingBphItems={bphItems}
+          syncReminder={syncReminder}
+          onDismissReminder={() => updateSyncReminder(null)}
+          onClose={() => setShowUploadModal(false)}
+          onImportUnified={handleUnifiedExcelImport}
+          onExportReport={handleExportExcel}
+          onNotice={(msg) => showToast('success', msg)}
+        />
+      )}
 
-      {/* Reset All Data Confirmation Modal (No window.confirm/alert) */}
-      {showResetModal && (
+      {/* Reset All Data Confirmation Modal (Admin Only) */}
+      {isAdmin && showResetModal && (
         <div
           className="fixed inset-0 z-[70] flex items-center justify-center p-4"
           role="dialog"
@@ -2127,8 +2237,8 @@ function BudgetMonitorApp() {
         </div>
       )}
 
-      {/* Add / Revise Perintilan Quotation Modal */}
-      {quotationModalState && (
+      {/* Add / Revise Perintilan Quotation Modal (Admin Only) */}
+      {isAdmin && quotationModalState && (
         <QuotationModal
           parentSp={quotationModalState.parentSp}
           parentSource={
@@ -2146,8 +2256,8 @@ function BudgetMonitorApp() {
         />
       )}
 
-      {/* SP / BPH Revision Modal */}
-      {revisingEntry && (
+      {/* SP / BPH Revision Modal (Admin Only) */}
+      {isAdmin && revisingEntry && (
         <RevisionModal
           entry={revisingEntry}
           budgetSources={budgetSources}
@@ -2170,6 +2280,7 @@ function BudgetMonitorApp() {
           bphItems={bphItems}
           quotations={quotations}
           fiscalYear={fiscalYear}
+          readOnly={readOnly}
           onClose={() => setDrilldown(null)}
           onOpenSpHistory={(sp) => {
             setDrilldown(null);
@@ -2189,6 +2300,7 @@ function BudgetMonitorApp() {
           bphItems={bphItems}
           quotations={quotations}
           revisions={revisions}
+          readOnly={readOnly}
           onClose={() => setHistoryEntry(null)}
           onOpenRevise={(entry) => setRevisingEntry(entry)}
           onAddQuotation={(sp) =>

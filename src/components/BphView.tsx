@@ -31,6 +31,7 @@ interface BphViewProps {
   entries: BudgetEntry[];
   bphItems: BphLineItem[];
   summary: FiscalYearSummary;
+  readOnly?: boolean;
   onOpenAddBph: () => void;
   onOpenUploadBph: () => void;
   onOpenRevise: (entry: BudgetEntry) => void;
@@ -43,6 +44,7 @@ export function BphView({
   entries,
   bphItems,
   summary,
+  readOnly = false,
   onOpenAddBph,
   onOpenUploadBph,
   onOpenRevise,
@@ -203,22 +205,26 @@ export function BphView({
             ))}
           </div>
 
-          <button
-            type="button"
-            onClick={onOpenUploadBph}
-            className="inline-flex items-center gap-1.5 h-8 px-2.5 text-xs font-semibold text-[#9A5B1E] bg-[#FEF4E8] border border-[#F0D2AE] hover:bg-[#FCE8D0] rounded-lg cursor-pointer whitespace-nowrap"
-          >
-            <Upload className="w-3.5 h-3.5" />
-            Excel BPH
-          </button>
-          <button
-            type="button"
-            onClick={onOpenAddBph}
-            className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-semibold text-white bg-[#9A5B1E] hover:bg-[#7F4A17] rounded-lg cursor-pointer whitespace-nowrap"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            Tambah BPH
-          </button>
+          {!readOnly && (
+            <>
+              <button
+                type="button"
+                onClick={onOpenUploadBph}
+                className="inline-flex items-center gap-1.5 h-8 px-2.5 text-xs font-semibold text-[#9A5B1E] bg-[#FEF4E8] border border-[#F0D2AE] hover:bg-[#FCE8D0] rounded-lg cursor-pointer whitespace-nowrap"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                Excel BPH
+              </button>
+              <button
+                type="button"
+                onClick={onOpenAddBph}
+                className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-semibold text-white bg-[#9A5B1E] hover:bg-[#7F4A17] rounded-lg cursor-pointer whitespace-nowrap"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Tambah BPH
+              </button>
+            </>
+          )}
         </div>
       </div>
 
@@ -313,29 +319,37 @@ export function BphView({
                       </div>
 
                       <div className="flex items-center gap-1">
-                        <select
-                          aria-label={`Status BPH ${entry.activityName}`}
-                          value={entry.status}
-                          onChange={(e) =>
-                            onQuickStatusChange(entry, e.target.value as BudgetStatus)
-                          }
-                          className="h-7 text-[11px] font-medium border border-[#CBD5E1] rounded-md px-1.5 bg-white cursor-pointer"
-                        >
-                          {(Object.keys(STATUS_LABELS) as BudgetStatus[]).map((st) => (
-                            <option key={st} value={st}>
-                              {STATUS_LABELS[st]}
-                            </option>
-                          ))}
-                        </select>
-                        <button
-                          type="button"
-                          onClick={() => onOpenRevise(entry)}
-                          aria-label={`Edit BPH ${entry.activityName}`}
-                          className="inline-flex items-center gap-1 h-7 px-2 text-[11px] font-semibold text-[#9A5B1E] bg-[#FEF4E8] border border-[#F0D2AE] hover:bg-[#FCE8D0] rounded-md cursor-pointer"
-                        >
-                          <PencilLine className="w-3 h-3" />
-                          Edit
-                        </button>
+                        {readOnly ? (
+                          <span className="h-7 inline-flex items-center px-2 text-[11px] font-semibold text-[#475569] bg-[#F8FAFC] border border-[#E2E8F0] rounded-md whitespace-nowrap">
+                            {STATUS_LABELS[entry.status]}
+                          </span>
+                        ) : (
+                          <>
+                            <select
+                              aria-label={`Status BPH ${entry.activityName}`}
+                              value={entry.status}
+                              onChange={(e) =>
+                                onQuickStatusChange(entry, e.target.value as BudgetStatus)
+                              }
+                              className="h-7 text-[11px] font-medium border border-[#CBD5E1] rounded-md px-1.5 bg-white cursor-pointer"
+                            >
+                              {(Object.keys(STATUS_LABELS) as BudgetStatus[]).map((st) => (
+                                <option key={st} value={st}>
+                                  {STATUS_LABELS[st]}
+                                </option>
+                              ))}
+                            </select>
+                            <button
+                              type="button"
+                              onClick={() => onOpenRevise(entry)}
+                              aria-label={`Edit BPH ${entry.activityName}`}
+                              className="inline-flex items-center gap-1 h-7 px-2 text-[11px] font-semibold text-[#9A5B1E] bg-[#FEF4E8] border border-[#F0D2AE] hover:bg-[#FCE8D0] rounded-md cursor-pointer"
+                            >
+                              <PencilLine className="w-3 h-3" />
+                              Edit
+                            </button>
+                          </>
+                        )}
                         <button
                           type="button"
                           onClick={() => onOpenHistory(entry)}
@@ -344,27 +358,28 @@ export function BphView({
                         >
                           <History className="w-3.5 h-3.5" />
                         </button>
-                        {confirming ? (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onDelete(entry);
-                              setConfirmDeleteId(null);
-                            }}
-                            className="h-7 px-2 text-[11px] font-semibold text-white bg-[#B83B4A] rounded-md cursor-pointer"
-                          >
-                            Ya
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteId(entry.id)}
-                            aria-label={`Hapus BPH ${entry.activityName}`}
-                            className="h-7 w-7 inline-flex items-center justify-center text-[#64748B] hover:text-[#B83B4A] rounded-md cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        )}
+                        {!readOnly &&
+                          (confirming ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onDelete(entry);
+                                setConfirmDeleteId(null);
+                              }}
+                              className="h-7 px-2 text-[11px] font-semibold text-white bg-[#B83B4A] rounded-md cursor-pointer"
+                            >
+                              Ya
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(entry.id)}
+                              aria-label={`Hapus BPH ${entry.activityName}`}
+                              className="h-7 w-7 inline-flex items-center justify-center text-[#64748B] hover:text-[#B83B4A] rounded-md cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          ))}
                       </div>
                     </div>
                   </div>

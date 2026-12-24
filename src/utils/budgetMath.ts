@@ -2534,4 +2534,105 @@ export function summarizeSelectedMatrixCells(
   };
 }
 
+export type QuarterKey = 'Q1' | 'Q2' | 'Q3' | 'Q4';
+
+export interface CategoryQuarterBucket {
+  quarter: QuarterKey;
+  approvedAmount: number;
+  spAmount: number;
+  actualAmount: number;
+  utilizationPct: number;
+  spPct: number;
+  sourceCount: number;
+  hasData: boolean;
+}
+
+export interface CategoryQuarterUtilizationRow {
+  category: string;
+  quarters: Record<QuarterKey, CategoryQuarterBucket>;
+  totalApproved: number;
+  totalSp: number;
+  totalActual: number;
+  totalUtilizationPct: number;
+  totalSourceCount: number;
+}
+
+/**
+ * Computes budget utilization per category broken down across Q1, Q2, Q3, and Q4
+ * so the dashboard can render per-quarter progress bars for every budget category.
+ */
+export function buildCategoryQuarterUtilization(
+  sources: BudgetSource[],
+  entries: BudgetEntry[],
+  quotations: QuotationItem[],
+  fiscalYear: number
+): CategoryQuarterUtilizationRow[] {
+  const rollups = buildSourceBudgetRollups(sources, entries, quotations, fiscalYear);
+  const categoryMap = new Map<string, Record<QuarterKey, CategoryQuarterBucket>>();
+
+  const makeEmptyQuarters = (): Record<QuarterKey, CategoryQuarterBucket> => ({
+    Q1: { quarter: 'Q1', approvedAmount: 0, spAmount: 0, actualAmount: 0, utilizationPct: 0, spPct: 0, sourceCount: 0, hasData: false },
+    Q2: { quarter: 'Q2', approvedAmount: 0, spAmount: 0, actualAmount: 0, utilizationPct: 0, spPct: 0, sourceCount: 0, hasData: false },
+    Q3: { quarter: 'Q3', approvedAmount: 0, spAmount: 0, actualAmount: 0, utilizationPct: 0, spPct: 0, sourceCount: 0, hasData: false },
+    Q4: { quarter: 'Q4', approvedAmount: 0, spAmount: 0, actualAmount: 0, utilizationPct: 0, spPct: 0, sourceCount: 0, hasData: false },
+  });
+
+  for (const r of rollups) {
+    const label = normalizeSourceCategory(r.source.sourceCategory) || 'Umum';
+    const qKey = `Q${r.source.quarter}` as QuarterKey;
+    const buckets = categoryMap.get(label) ?? makeEmptyQuarters();
+    const bucket = buckets[qKey];
+    bucket.approvedAmount += r.source.currentAmount;
+    bucket.spAmount += r.spAllocated;
+    bucket.actualAmount += r.actualUsed;
+    bucket.sourceCount += 1;
+    bucket.hasData = true;
+    categoryMap.set(label, buckets);
+  }
+
+  const rows: CategoryQuarterUtilizationRow[] = [];
+  for (const [category, quarters] of categoryMap.entries()) {
+    let totalApproved = 0;
+    let totalSp = 0;
+    let totalActual = 0;
+    let totalSourceCount = 0;
+
+    for (const qKey of ['Q1', 'Q2', 'Q3', 'Q4'] as const) {
+      const b = quarters[qKey];
+      b.utilizationPct =
+        b.approvedAmount > 0
+          ? (b.actualAmount / b.approvedAmount) * 100
+          : b.spAmount > 0
+            ? (b.actualAmount / b.spAmount) * 100
+            : 0;
+      b.spPct = b.approvedAmount > 0 ? (b.spAmount / b.approvedAmount) * 100 : 0;
+      b.hasData = b.sourceCount > 0 || b.approvedAmount > 0 || b.spAmount > 0 || b.actualAmount > 0;
+      totalApproved += b.approvedAmount;
+      totalSp += b.spAmount;
+      totalActual += b.actualAmount;
+      totalSourceCount += b.sourceCount;
+    }
+
+    const totalUtilizationPct =
+      totalApproved > 0
+        ? (totalActual / totalApproved) * 100
+        : totalSp > 0
+          ? (totalActual / totalSp) * 100
+          : 0;
+
+    rows.push({
+      category,
+      quarters,
+      totalApproved,
+      totalSp,
+      totalActual,
+      totalUtilizationPct,
+      totalSourceCount,
+    });
+  }
+
+  return rows.sort((a, b) => b.totalApproved - a.totalApproved || a.category.localeCompare(b.category, 'id-ID'));
+}
+
+
 
