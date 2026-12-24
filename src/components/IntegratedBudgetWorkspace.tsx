@@ -99,10 +99,9 @@ export function IntegratedBudgetWorkspace({
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
   const [search, setSearch] = useState('');
 
-  // Tree expansion states (default: first source & its first SP expanded so the 3-level chain is immediately visible)
+  // Tree expansion states — always collapsed by default; click any Budget Source or SP to open
   const [expandedSourceKeys, setExpandedSourceKeys] = useState<Set<string>>(() => new Set());
   const [expandedSpIds, setExpandedSpIds] = useState<Set<string>>(() => new Set());
-  const [initializedDefaults, setInitializedDefaults] = useState(false);
 
   // Slide-over drawer for Source Detail + Movement History + SP/Actual summary
   const [detailKey, setDetailKey] = useState<string | null>(null);
@@ -126,19 +125,6 @@ export function IntegratedBudgetWorkspace({
     const rollups = buildSourceBudgetRollups(budgetSources, entries, quotations, fiscalYear);
     return new Map(rollups.map((r) => [r.source.id, r]));
   }, [budgetSources, entries, quotations, fiscalYear]);
-
-  // Auto-expand the first Budget Approval row & its first SP once on initial load so users immediately see the integrated chain
-  useEffect(() => {
-    if (initializedDefaults || allRows.length === 0) return;
-    const firstWithSp = allRows.find((r) => r.source && r.spRows.length > 0) ?? allRows[0];
-    if (firstWithSp) {
-      setExpandedSourceKeys(new Set([firstWithSp.key]));
-      if (firstWithSp.spRows[0]) {
-        setExpandedSpIds(new Set([firstWithSp.spRows[0].sp.id]));
-      }
-      setInitializedDefaults(true);
-    }
-  }, [allRows, initializedDefaults]);
 
   useEffect(() => {
     if (!detailKey) return;
@@ -369,128 +355,165 @@ export function IntegratedBudgetWorkspace({
         </div>
       </div>
 
-      {/* Compact Single-Row Toolbar */}
-      <div className="bg-white border border-[#DCE3EC] rounded-xl px-3.5 py-2.5 flex flex-wrap items-center gap-2">
-        {/* View Mode Switch */}
-        <div
-          className="inline-flex items-center p-1 bg-[#F1F5F9] rounded-lg shrink-0"
-          role="group"
-          aria-label="Mode tampilan"
-        >
-          <button
-            type="button"
-            onClick={() => setMode('hierarchy')}
-            className={`px-3 py-1.5 text-xs font-bold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-              mode === 'hierarchy'
-                ? 'bg-[#0D9488] text-white shadow-xs'
-                : 'text-[#475569] hover:text-[#0F172A]'
-            }`}
+      {/* Compact Colorful Toolbar (Zero Dropdowns — Click to Filter & Open) */}
+      <div className="bg-white border border-[#DCE3EC] rounded-xl p-3 space-y-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          {/* View Mode Switch */}
+          <div
+            className="inline-flex items-center p-1 bg-[#F1F5F9] rounded-lg shrink-0"
+            role="group"
+            aria-label="Mode tampilan"
           >
-            Hirarki
-          </button>
-          <button
-            type="button"
-            onClick={() => setMode('utilization')}
-            className={`px-3 py-1.5 text-xs font-bold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-              mode === 'utilization'
-                ? 'bg-[#2563EB] text-white shadow-xs'
-                : 'text-[#475569] hover:text-[#0F172A]'
-            }`}
-          >
-            Utilisasi
-          </button>
-        </div>
-
-        {/* Quarter Filter */}
-        <div
-          className="inline-flex items-center p-1 bg-[#F1F5F9] rounded-lg shrink-0"
-          role="group"
-          aria-label="Filter Quarter"
-        >
-          {(['ALL', 'Q1', 'Q2', 'Q3', 'Q4'] as const).map((q) => (
             <button
-              key={q}
               type="button"
-              onClick={() => setQuarterFilter(q)}
-              className={`px-2.5 py-1.5 text-xs font-bold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
-                quarterFilter === q
-                  ? 'bg-white text-[#2563EB] shadow-xs'
+              onClick={() => setMode('hierarchy')}
+              className={`px-3 py-1.5 text-xs font-bold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                mode === 'hierarchy'
+                  ? 'bg-[#0D9488] text-white shadow-xs'
                   : 'text-[#475569] hover:text-[#0F172A]'
               }`}
             >
-              {q === 'ALL' ? 'Semua' : q}
+              Hirarki (Klik Buka)
             </button>
-          ))}
-        </div>
-
-        {/* Category Dropdown */}
-        <select
-          aria-label="Filter Category Source Budget"
-          value={categoryFilter}
-          onChange={(e) => setCategoryFilter(e.target.value)}
-          className="h-9 border border-[#CBD5E1] rounded-lg px-2.5 text-xs font-semibold bg-white text-[#0F172A] focus:outline-none focus:border-[#2563EB] shrink-0"
-        >
-          <option value="ALL">Semua Category</option>
-          {categoryOptions.map((c) => (
-            <option key={c} value={c}>
-              {c}
-            </option>
-          ))}
-        </select>
-
-        {/* Search */}
-        <div className="relative flex-1 min-w-[200px]">
-          <Search className="w-4 h-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Cari source, SP, activity, atau vendor..."
-            aria-label="Cari budget source, SP, atau activity"
-            className="w-full h-9 pl-9 pr-3 text-sm bg-white border border-[#CBD5E1] rounded-lg text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none focus:border-[#2563EB]"
-          />
-        </div>
-
-        {/* Expand/Collapse (Hirarki mode) */}
-        {mode === 'hierarchy' && filteredRows.length > 0 && (
-          <div className="hidden xl:flex items-center gap-1.5 text-xs text-[#64748B] px-1">
             <button
               type="button"
-              onClick={expandAll}
-              className="font-semibold text-[#2563EB] hover:underline cursor-pointer whitespace-nowrap"
+              onClick={() => setMode('utilization')}
+              className={`px-3 py-1.5 text-xs font-bold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                mode === 'utilization'
+                  ? 'bg-[#2563EB] text-white shadow-xs'
+                  : 'text-[#475569] hover:text-[#0F172A]'
+              }`}
             >
-              Buka semua
-            </button>
-            <span aria-hidden="true">/</span>
-            <button
-              type="button"
-              onClick={collapseAll}
-              className="font-semibold hover:text-[#0F172A] hover:underline cursor-pointer whitespace-nowrap"
-            >
-              Tutup
+              Utilisasi %
             </button>
           </div>
-        )}
 
-        {/* Quick Actions (Admin Only) */}
-        {!readOnly && (
-          <div className="flex items-center gap-1.5 shrink-0 ml-auto">
+          {/* Color-Coded Quarter Filter */}
+          <div
+            className="inline-flex items-center p-1 bg-[#F1F5F9] rounded-lg shrink-0"
+            role="group"
+            aria-label="Filter Quarter"
+          >
+            {(['ALL', 'Q1', 'Q2', 'Q3', 'Q4'] as const).map((q) => {
+              const active = quarterFilter === q;
+              const activeCls =
+                q === 'Q1'
+                  ? 'bg-[#0D9488] text-white'
+                  : q === 'Q2'
+                    ? 'bg-[#2563EB] text-white'
+                    : q === 'Q3'
+                      ? 'bg-[#7C3AED] text-white'
+                      : q === 'Q4'
+                        ? 'bg-[#D97706] text-white'
+                        : 'bg-[#0F172A] text-white';
+              return (
+                <button
+                  key={q}
+                  type="button"
+                  onClick={() => setQuarterFilter(q)}
+                  className={`px-2.5 py-1.5 text-xs font-bold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                    active ? `${activeCls} shadow-xs` : 'text-[#475569] hover:text-[#0F172A]'
+                  }`}
+                >
+                  {q === 'ALL' ? 'Semua' : q}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Search */}
+          <div className="relative flex-1 min-w-[200px]">
+            <Search className="w-4 h-4 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Cari budget source, SP, activity, atau vendor..."
+              aria-label="Cari budget source, SP, atau activity"
+              className="w-full h-9 pl-9 pr-3 text-sm bg-white border border-[#CBD5E1] rounded-lg text-[#0F172A] placeholder:text-[#94A3B8] focus:outline-none focus:border-[#2563EB]"
+            />
+          </div>
+
+          {/* Expand/Collapse (Hirarki mode) */}
+          {mode === 'hierarchy' && filteredRows.length > 0 && (
+            <div className="flex items-center gap-1.5 text-xs text-[#64748B] px-1">
+              <button
+                type="button"
+                onClick={expandAll}
+                className="font-bold text-[#2563EB] hover:underline cursor-pointer whitespace-nowrap"
+              >
+                Buka semua
+              </button>
+              <span aria-hidden="true">/</span>
+              <button
+                type="button"
+                onClick={collapseAll}
+                className="font-semibold hover:text-[#0F172A] hover:underline cursor-pointer whitespace-nowrap"
+              >
+                Tutup semua
+              </button>
+            </div>
+          )}
+
+          {/* Quick Actions (Admin Only) */}
+          {!readOnly && (
+            <div className="flex items-center gap-1.5 shrink-0 ml-auto">
+              <button
+                type="button"
+                onClick={() => onOpenUploadHub('SOURCE')}
+                className="h-9 inline-flex items-center gap-1.5 px-3 text-xs font-bold text-[#0F766E] bg-[#ECFDF5] border border-[#99F6E4] hover:bg-[#D1FAE5] rounded-lg cursor-pointer whitespace-nowrap"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                Excel
+              </button>
+              <button
+                type="button"
+                onClick={onOpenCreateSource}
+                className="h-9 inline-flex items-center gap-1.5 px-3.5 text-xs font-bold text-white bg-[#0D9488] hover:bg-[#0F766E] rounded-lg cursor-pointer whitespace-nowrap"
+              >
+                <Plus className="w-4 h-4" />
+                Budget Source
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Clickable Category Filter Strip (Replaces Dropdown) */}
+        {categoryOptions.length > 0 && (
+          <div
+            className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-[#EEF2F7]"
+            role="group"
+            aria-label="Filter Category Source Budget"
+          >
+            <span className="text-xs font-bold text-[#64748B] mr-1">Kategori:</span>
             <button
               type="button"
-              onClick={() => onOpenUploadHub('SOURCE')}
-              className="h-9 inline-flex items-center gap-1.5 px-3 text-xs font-bold text-[#0F766E] bg-[#ECFDF5] border border-[#99F6E4] hover:bg-[#D1FAE5] rounded-lg cursor-pointer whitespace-nowrap"
+              onClick={() => setCategoryFilter('ALL')}
+              className={`px-2.5 py-1 text-xs font-bold rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+                categoryFilter === 'ALL'
+                  ? 'bg-[#0F172A] text-white border-[#0F172A]'
+                  : 'bg-[#F8FAFC] text-[#475569] border-[#E2E8F0] hover:bg-white hover:text-[#0F172A]'
+              }`}
             >
-              <Upload className="w-3.5 h-3.5" />
-              Excel
+              Semua ({allRows.length})
             </button>
-            <button
-              type="button"
-              onClick={onOpenCreateSource}
-              className="h-9 inline-flex items-center gap-1.5 px-3.5 text-xs font-bold text-white bg-[#0D9488] hover:bg-[#0F766E] rounded-lg cursor-pointer whitespace-nowrap"
-            >
-              <Plus className="w-4 h-4" />
-              Budget Source
-            </button>
+            {categoryOptions.map((cat) => {
+              const active = categoryFilter === cat;
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setCategoryFilter(active ? 'ALL' : cat)}
+                  className={`px-2.5 py-1 text-xs font-bold rounded-lg border transition-colors cursor-pointer whitespace-nowrap ${
+                    active
+                      ? 'bg-[#0D9488] text-white border-[#0D9488]'
+                      : 'bg-[#F8FAFC] text-[#334155] border-[#E2E8F0] hover:border-[#99F6E4] hover:bg-[#F0FDFA]'
+                  }`}
+                >
+                  {cat}
+                </button>
+              );
+            })}
           </div>
         )}
       </div>

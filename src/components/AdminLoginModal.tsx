@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { AlertCircle, KeyRound, Lock, ShieldCheck, X } from 'lucide-react';
+import { AlertCircle, Eye, EyeOff, KeyRound, Lock, ShieldCheck, X } from 'lucide-react';
 import { PanasonicLogo } from './PanasonicLogo';
 import type { AdminSessionInfo } from './Sidebar';
 
@@ -20,6 +20,7 @@ export function AdminLoginModal({ open, onClose, onAuthenticated }: AdminLoginMo
   const [needsSetup, setNeedsSetup] = useState(false);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -79,7 +80,15 @@ export function AdminLoginModal({ open, onClose, onAuthenticated }: AdminLoginMo
 
       if (!res.ok) {
         if (data.needsSetup) setNeedsSetup(true);
-        setError(data.error || 'Login Admin gagal. Periksa kembali kredensial Anda.');
+        if (data.error) {
+          setError(data.error);
+        } else if (res.status === 401) {
+          setError('Username atau password Admin tidak sesuai. Periksa huruf besar/kecil password Anda.');
+        } else {
+          setError(
+            `Layanan autentikasi server belum merespons dengan benar (HTTP ${res.status}). Silakan muat ulang halaman lalu coba lagi.`
+          );
+        }
         return;
       }
 
@@ -113,7 +122,7 @@ export function AdminLoginModal({ open, onClose, onAuthenticated }: AdminLoginMo
               id="admin-login-title"
               className="mt-1 font-display text-base font-extrabold text-[#0F172A]"
             >
-              {needsSetup ? 'Aktivasi Akun Admin Pertama Kali' : 'Login Admin PGI Budget'}
+              {needsSetup ? 'Aktivasi Akun Admin Pertama Kali' : 'Login Admin Corcom Budget'}
             </h2>
           </div>
           <button
@@ -192,16 +201,26 @@ export function AdminLoginModal({ open, onClose, onAuthenticated }: AdminLoginMo
                   >
                     Password Admin
                   </label>
-                  <input
-                    id="admin-password-input"
-                    type="password"
-                    autoComplete={needsSetup ? 'new-password' : 'current-password'}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Masukkan password admin"
-                    className="w-full px-3.5 py-2.5 text-sm font-medium text-[#0F172A] bg-white border border-[#CBD5E1] focus:border-[#0041C0] focus:ring-2 focus:ring-[#0041C0]/20 rounded-xl outline-none"
-                    required
-                  />
+                  <div className="relative">
+                    <input
+                      id="admin-password-input"
+                      type={showPassword ? 'text' : 'password'}
+                      autoComplete={needsSetup ? 'new-password' : 'current-password'}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Masukkan password admin (huruf kecil/besar berpengaruh)"
+                      className="w-full pl-3.5 pr-10 py-2.5 text-sm font-medium text-[#0F172A] bg-white border border-[#CBD5E1] focus:border-[#0041C0] focus:ring-2 focus:ring-[#0041C0]/20 rounded-xl outline-none"
+                      required
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={showPassword ? 'Sembunyikan password' : 'Tampilkan password'}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[#64748B] hover:text-[#0F172A] rounded-md cursor-pointer"
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
                 </div>
               </div>
 

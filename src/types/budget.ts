@@ -394,7 +394,7 @@ export interface SummaryDrilldownPayload {
   subtitle: string;
   monthFilter?: string; // 'YYYY-MM'
   quarterFilter?: 'Q1' | 'Q2' | 'Q3' | 'Q4';
-  scope?: 'ALL' | 'SP' | 'ACTUAL' | 'ACTUAL_WITH_BPH' | 'BPH';
+  scope?: 'ALL' | 'SP' | 'SPARE_SP' | 'ACTUAL' | 'ACTUAL_WITH_BPH' | 'BPH';
 }
 
 export interface ExcelParsedRow {

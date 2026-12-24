@@ -108,7 +108,7 @@ export function MonthlyView({
   const [groupMode, setGroupMode] = useState<MatrixGroupMode>('SOURCE');
   const [quarterFilter, setQuarterFilter] = useState<QuarterFilter>('ALL');
   const [search, setSearch] = useState('');
-  const [collapsedSourceIds, setCollapsedSourceIds] = useState<Record<string, boolean>>({});
+  const [expandedSourceIds, setExpandedSourceIds] = useState<Set<string>>(() => new Set());
   const [selectedCellKeys, setSelectedCellKeys] = useState<Set<string>>(() => new Set());
   const dragModeRef = useRef<'add' | 'remove' | null>(null);
 
@@ -332,18 +332,21 @@ export function MonthlyView({
   );
 
   const toggleSourceExpand = useCallback((sourceId: string) => {
-    setCollapsedSourceIds((prev) => ({
-      ...prev,
-      [sourceId]: !prev[sourceId],
-    }));
+    setExpandedSourceIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(sourceId)) next.delete(sourceId);
+      else next.add(sourceId);
+      return next;
+    });
   }, []);
 
-  const expandAllSources = useCallback(() => setCollapsedSourceIds({}), []);
-  const collapseAllSources = useCallback(() => {
-    const next: Record<string, boolean> = {};
-    for (const g of filteredSourceGroups) next[g.sourceId] = true;
-    setCollapsedSourceIds(next);
+  const expandAllSources = useCallback(() => {
+    setExpandedSourceIds(new Set(filteredSourceGroups.map((g) => g.sourceId)));
   }, [filteredSourceGroups]);
+
+  const collapseAllSources = useCallback(() => {
+    setExpandedSourceIds(new Set());
+  }, []);
 
   const chartData = useMemo(() => {
     const allowedMonths =
@@ -720,7 +723,7 @@ export function MonthlyView({
                     </div>
                     <div className="text-[11px] font-medium text-[#64748B] mt-0.5">
                       {groupMode === 'SOURCE'
-                        ? `${filteredSourceGroups.length} Source · ${activeRowsForFooter.length} SP · klik nama SP untuk riwayat`
+                        ? `${filteredSourceGroups.length} Source · ${activeRowsForFooter.length} SP · klik Source untuk buka SP`
                         : `${filteredSpRows.length} SP · klik nama SP untuk riwayat`}
                     </div>
                   </th>
@@ -793,7 +796,7 @@ export function MonthlyView({
                 {groupMode === 'SP'
                   ? filteredSpRows.map((row) => renderSpRow(row, false))
                   : filteredSourceGroups.map((group) => {
-                      const isCollapsed = Boolean(collapsedSourceIds[group.sourceId]);
+                      const isCollapsed = !expandedSourceIds.has(group.sourceId);
                       const qStyle = QUARTER_STYLES[group.quarterLabel];
                       const groupVisibleTotals = visibleMonths.reduce(
                         (acc, m) => {

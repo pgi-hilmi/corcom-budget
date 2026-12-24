@@ -1,5 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  ChevronDown,
+  ChevronRight,
+  Clock,
+  Eye,
   Globe2,
   Laptop,
   Lock,
@@ -15,8 +19,16 @@ import {
 import { formatDateTimeId } from '../utils/budgetMath';
 import type { AdminSessionInfo } from './Sidebar';
 
+export interface VisitPageEventItem {
+  view: string;
+  label: string;
+  openedAt: string;
+}
+
 export interface VisitLogItem {
   id: string;
+  visitorKey?: string;
+  visitCount?: number;
   visitedAt: string;
   updatedAt: string;
   role: 'NON_ADMIN' | 'ADMIN';
@@ -35,6 +47,7 @@ export interface VisitLogItem {
   longitude: number | null;
   accuracyMeters: number | null;
   pagePath: string;
+  pagesViewed?: VisitPageEventItem[];
 }
 
 interface AdminPanelViewProps {
@@ -56,6 +69,16 @@ export function AdminPanelView({
   >('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [confirmClear, setConfirmClear] = useState(false);
+  const [expandedVisitIds, setExpandedVisitIds] = useState<Set<string>>(() => new Set());
+
+  const toggleExpandVisit = (visitId: string) => {
+    setExpandedVisitIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(visitId)) next.delete(visitId);
+      else next.add(visitId);
+      return next;
+    });
+  };
 
   const fetchVisits = useCallback(async () => {
     if (!adminSession?.token) return;
@@ -117,6 +140,7 @@ export function AdminPanelView({
     let mobileCount = 0;
     let gpsCount = 0;
     const regions = new Set<string>();
+    const uniqueVisitors = new Set<string>();
     for (const v of visits) {
       if (v.deviceType === 'Laptop / Desktop') laptopCount += 1;
       else mobileCount += 1;
@@ -124,9 +148,11 @@ export function AdminPanelView({
         gpsCount += 1;
       }
       if (v.regionLabel) regions.add(v.regionLabel);
+      uniqueVisitors.add(v.visitorKey || v.id);
     }
     return {
       total: visits.length,
+      uniqueCount: uniqueVisitors.size,
       laptopCount,
       mobileCount,
       gpsCount,
@@ -139,6 +165,7 @@ export function AdminPanelView({
     return visits.filter((v) => {
       if (deviceFilter !== 'ALL' && v.deviceType !== deviceFilter) return false;
       if (!q) return true;
+      const pagesText = (v.pagesViewed || []).map((p) => p.label.toLowerCase()).join(' ');
       return (
         v.deviceBrand.toLowerCase().includes(q) ||
         v.deviceModel.toLowerCase().includes(q) ||
@@ -146,7 +173,8 @@ export function AdminPanelView({
         v.browserName.toLowerCase().includes(q) ||
         v.regionLabel.toLowerCase().includes(q) ||
         v.timezone.toLowerCase().includes(q) ||
-        v.adminUsername.toLowerCase().includes(q)
+        v.adminUsername.toLowerCase().includes(q) ||
+        pagesText.includes(q)
       );
     });
   }, [visits, deviceFilter, searchQuery]);
@@ -245,13 +273,15 @@ export function AdminPanelView({
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
         <div className="bg-[#EEF4FF] border border-[#C7DCFF] rounded-2xl p-4">
           <div className="flex items-center justify-between text-xs font-extrabold text-[#0041C0]">
-            <span>Total Kunjungan</span>
+            <span>Total Akses &amp; Pengunjung</span>
             <Users className="w-4 h-4" />
           </div>
           <div className="mt-1.5 font-display text-2xl font-extrabold text-[#0F172A] tabular-nums">
             {stats.total}
           </div>
-          <div className="text-xs text-[#475569] mt-0.5">Sesi akses tercatat</div>
+          <div className="text-xs text-[#475569] mt-0.5">
+            {stats.uniqueCount} perangkat/pengunjung unik
+          </div>
         </div>
 
         <div className="bg-[#ECFDF5] border border-[#99F6E4] rounded-2xl p-4">
@@ -328,17 +358,16 @@ export function AdminPanelView({
               <tr className="bg-[#F8FAFC] border-b border-[#DCE3EC] text-xs font-bold uppercase tracking-wide text-[#475569]">
                 <th className="py-2.5 px-4 text-left whitespace-nowrap">Waktu Akses</th>
                 <th className="py-2.5 px-3 text-left whitespace-nowrap">Peran</th>
-                <th className="py-2.5 px-3 text-left whitespace-nowrap">Perangkat</th>
-                <th className="py-2.5 px-3 text-left whitespace-nowrap">Brand &amp; Model</th>
-                <th className="py-2.5 px-3 text-left whitespace-nowrap">OS / Browser</th>
-                <th className="py-2.5 px-3 text-left whitespace-nowrap">Wilayah</th>
-                <th className="py-2.5 px-4 text-left whitespace-nowrap">Lokasi Akurat</th>
+                <th className="py-2.5 px-3 text-center whitespace-nowrap">Akses ke-</th>
+                <th className="py-2.5 px-3 text-left whitespace-nowrap">Perangkat &amp; Brand</th>
+                <th className="py-2.5 px-3 text-left whitespace-nowrap">Wilayah &amp; GPS</th>
+                <th className="py-2.5 px-4 text-left whitespace-nowrap">Halaman Dibuka (Klik detail)</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#EEF2F7]">
               {filteredVisits.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-10 text-center text-sm text-[#64748B]">
+                  <td colSpan={6} className="py-10 text-center text-sm text-[#64748B]">
                     {loading ? 'Memuat log akses...' : 'Belum ada data kunjungan yang sesuai.'}
                   </td>
                 </tr>
@@ -354,71 +383,132 @@ export function AdminPanelView({
                     v.locationConsent === 'GRANTED' &&
                     v.latitude !== null &&
                     v.longitude !== null;
+                  const pages = v.pagesViewed && v.pagesViewed.length > 0
+                    ? v.pagesViewed
+                    : [{ view: 'overview', label: 'Ringkasan', openedAt: v.visitedAt }];
+                  const uniqueLabels = Array.from(new Set(pages.map((p) => p.label)));
+                  const isExpanded = expandedVisitIds.has(v.id);
+                  const accessNum = v.visitCount && v.visitCount > 0 ? v.visitCount : 1;
+
                   return (
-                    <tr key={v.id} className="hover:bg-[#F8FAFC]">
-                      <td className="py-2.5 px-4 whitespace-nowrap text-xs font-semibold text-[#334155] tabular-nums">
-                        {formatDateTimeId(v.visitedAt)}
-                      </td>
-                      <td className="py-2.5 px-3 whitespace-nowrap">
-                        {v.role === 'ADMIN' ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#EEF4FF] text-[#0041C0] text-xs font-bold">
-                            Admin {v.adminUsername ? `(${v.adminUsername})` : ''}
+                    <Fragment key={v.id}>
+                      <tr className="hover:bg-[#F8FAFC] transition-colors">
+                        <td className="py-2.5 px-4 whitespace-nowrap">
+                          <div className="text-xs font-bold text-[#0F172A] tabular-nums">
+                            {formatDateTimeId(v.visitedAt)}
+                          </div>
+                          <div className="text-[11px] text-[#64748B]">
+                            {v.osName} · {v.browserName}
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3 whitespace-nowrap">
+                          {v.role === 'ADMIN' ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#EEF4FF] text-[#0041C0] text-xs font-bold">
+                              Admin {v.adminUsername ? `(${v.adminUsername})` : ''}
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#F1F5F9] text-[#475569] text-xs font-semibold">
+                              Non-Admin
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                          <span className="inline-flex items-center justify-center px-2 py-0.5 rounded-md bg-[#ECFDF5] border border-[#A7F3D0] text-[#0F766E] text-xs font-extrabold tabular-nums">
+                            {accessNum}x akses
                           </span>
-                        ) : (
-                          <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#F1F5F9] text-[#475569] text-xs font-semibold">
-                            Non-Admin
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-2.5 px-3 whitespace-nowrap">
-                        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0F172A]">
-                          <DeviceIcon className="w-4 h-4 text-[#2563EB] shrink-0" />
-                          {v.deviceType}
-                        </span>
-                      </td>
-                      <td className="py-2.5 px-3">
-                        <div className="text-xs font-bold text-[#0F172A]">{v.deviceBrand}</div>
-                        <div className="text-[11px] text-[#64748B]">
-                          {v.deviceModel} · {v.screenSize}
-                        </div>
-                      </td>
-                      <td className="py-2.5 px-3 whitespace-nowrap">
-                        <div className="text-xs font-semibold text-[#334155]">{v.osName}</div>
-                        <div className="text-[11px] text-[#64748B]">{v.browserName}</div>
-                      </td>
-                      <td className="py-2.5 px-3">
-                        <div className="text-xs font-bold text-[#0F172A]">{v.regionLabel}</div>
-                        <div className="text-[11px] text-[#64748B]">{v.timezone}</div>
-                      </td>
-                      <td className="py-2.5 px-4 whitespace-nowrap">
-                        {hasCoords ? (
-                          <div className="space-y-0.5">
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <div className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0F172A]">
+                            <DeviceIcon className="w-4 h-4 text-[#2563EB] shrink-0" />
+                            <span>{v.deviceType}</span>
+                            <span className="text-[#94A3B8]">·</span>
+                            <span className="text-[#1E40AF]">{v.deviceBrand}</span>
+                          </div>
+                          <div className="text-[11px] text-[#64748B]">
+                            {v.deviceModel} · {v.screenSize}
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <div className="text-xs font-bold text-[#0F172A]">{v.regionLabel}</div>
+                          {hasCoords ? (
                             <a
                               href={`https://www.openstreetmap.org/?mlat=${v.latitude}&mlon=${v.longitude}#map=15/${v.latitude}/${v.longitude}`}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 text-xs font-bold text-[#0F766E] hover:underline tabular-nums"
+                              className="inline-flex items-center gap-1 text-[11px] font-bold text-[#0F766E] hover:underline tabular-nums mt-0.5"
                             >
-                              <MapPin className="w-3.5 h-3.5 shrink-0" />
+                              <MapPin className="w-3 h-3 shrink-0" />
                               {v.latitude?.toFixed(5)}, {v.longitude?.toFixed(5)}
+                              {v.accuracyMeters !== null ? ` (±${v.accuracyMeters}m)` : ''}
                             </a>
-                            {v.accuracyMeters !== null && (
-                              <div className="text-[11px] text-[#64748B]">
-                                Akurasi ±{v.accuracyMeters} m
-                              </div>
-                            )}
-                          </div>
-                        ) : v.locationConsent === 'DENIED' ? (
-                          <span className="text-xs font-semibold text-[#B45309]">
-                            Izin lokasi ditolak
-                          </span>
-                        ) : (
-                          <span className="text-xs text-[#64748B]">
-                            Zona waktu saja (belum izin GPS)
-                          </span>
-                        )}
-                      </td>
-                    </tr>
+                          ) : (
+                            <div className="text-[11px] text-[#64748B]">
+                              {v.timezone}
+                              {v.locationConsent === 'DENIED' ? ' · GPS ditolak' : ''}
+                            </div>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-4">
+                          <button
+                            type="button"
+                            onClick={() => toggleExpandVisit(v.id)}
+                            aria-expanded={isExpanded}
+                            className="w-full text-left inline-flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#F8FAFC] hover:bg-[#EEF4FF] border border-[#E2E8F0] transition-colors cursor-pointer"
+                          >
+                            <span className="flex items-center gap-1.5 min-w-0">
+                              <Eye className="w-3.5 h-3.5 text-[#7C3AED] shrink-0" />
+                              <span className="text-xs font-bold text-[#1E293B] truncate">
+                                {uniqueLabels.slice(0, 2).join(', ')}
+                                {uniqueLabels.length > 2 ? ` +${uniqueLabels.length - 2}` : ''}
+                              </span>
+                            </span>
+                            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#0041C0] shrink-0">
+                              <span>{pages.length} log</span>
+                              {isExpanded ? (
+                                <ChevronDown className="w-3.5 h-3.5" />
+                              ) : (
+                                <ChevronRight className="w-3.5 h-3.5" />
+                              )}
+                            </span>
+                          </button>
+                        </td>
+                      </tr>
+                      {isExpanded && (
+                        <tr className="bg-[#F8FAFC]">
+                          <td colSpan={6} className="px-5 py-3 border-t border-[#E2E8F0]">
+                            <div className="flex items-center justify-between gap-2 mb-2">
+                              <span className="text-xs font-extrabold text-[#334155]">
+                                Jejak Menu &amp; Halaman Dibuka ({pages.length} aktivitas)
+                              </span>
+                              <span className="text-[11px] text-[#64748B]">
+                                Terakhir aktif: {formatDateTimeId(v.updatedAt)}
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {pages.map((ev, idx) => (
+                                <div
+                                  key={`${v.id}-ev-${idx}`}
+                                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-[#DCE3EC] text-xs"
+                                >
+                                  <span className="font-extrabold text-[#0041C0] tabular-nums">
+                                    #{idx + 1}
+                                  </span>
+                                  <span className="font-bold text-[#0F172A]">{ev.label}</span>
+                                  <span className="inline-flex items-center gap-0.5 text-[11px] text-[#64748B] tabular-nums">
+                                    <Clock className="w-3 h-3" />
+                                    {new Date(ev.openedAt).toLocaleTimeString('id-ID', {
+                                      hour: '2-digit',
+                                      minute: '2-digit',
+                                      second: '2-digit',
+                                    })}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
                   );
                 })
               )}

@@ -20,6 +20,7 @@ import {
   Upload,
 } from 'lucide-react';
 import type {
+  BphLineItem,
   BudgetEntry,
   BudgetRevision,
   BudgetSource,
@@ -30,13 +31,12 @@ import type {
   SyncReminderState,
 } from '../types/budget';
 import {
-  buildCategoryQuarterUtilization,
+  buildBphTaxBreakdown,
   buildSourceBudgetRollups,
   buildSourceCategorySummary,
   formatDateTimeId,
   formatRupiah,
   formatRupiahCompact,
-  type QuarterKey,
 } from '../utils/budgetMath';
 import type { WorkspaceDisplayMode } from './IntegratedBudgetWorkspace';
 
@@ -45,6 +45,7 @@ interface OverviewViewProps {
   budgetSources?: BudgetSource[];
   entries: BudgetEntry[];
   quotations?: QuotationItem[];
+  bphItems?: BphLineItem[];
   revisions: BudgetRevision[];
   readOnly?: boolean;
   syncReminder?: SyncReminderState | null;
@@ -62,29 +63,20 @@ interface OverviewViewProps {
 }
 
 const CATEGORY_COLORS = [
-  { bar: 'bg-[#0D9488]', text: 'text-[#0F766E]', track: 'bg-[#CCFBF1]' },
-  { bar: 'bg-[#2563EB]', text: 'text-[#1D4ED8]', track: 'bg-[#DBEAFE]' },
-  { bar: 'bg-[#7C3AED]', text: 'text-[#6D28D9]', track: 'bg-[#EDE9FE]' },
-  { bar: 'bg-[#D97706]', text: 'text-[#B45309]', track: 'bg-[#FEF3C7]' },
-  { bar: 'bg-[#E11D48]', text: 'text-[#BE123C]', track: 'bg-[#FFE4E6]' },
-  { bar: 'bg-[#0891B2]', text: 'text-[#0E7490]', track: 'bg-[#CFFAFE]' },
+  { bar: 'bg-[#0D9488]', text: 'text-[#0F766E]', track: 'bg-[#CCFBF1]', badge: 'bg-[#F0FDFA] border-[#99F6E4]' },
+  { bar: 'bg-[#2563EB]', text: 'text-[#1D4ED8]', track: 'bg-[#DBEAFE]', badge: 'bg-[#EFF6FF] border-[#BFDBFE]' },
+  { bar: 'bg-[#7C3AED]', text: 'text-[#6D28D9]', track: 'bg-[#EDE9FE]', badge: 'bg-[#F5F3FF] border-[#DDD6FE]' },
+  { bar: 'bg-[#D97706]', text: 'text-[#B45309]', track: 'bg-[#FEF3C7]', badge: 'bg-[#FFFBEB] border-[#FDE68A]' },
+  { bar: 'bg-[#E11D48]', text: 'text-[#BE123C]', track: 'bg-[#FFE4E6]', badge: 'bg-[#FFF1F2] border-[#FECDD3]' },
+  { bar: 'bg-[#0891B2]', text: 'text-[#0E7490]', track: 'bg-[#CFFAFE]', badge: 'bg-[#ECFEFF] border-[#A5F3FC]' },
 ];
-
-const QUARTER_BAR_STYLES: Record<
-  QuarterKey,
-  { labelText: string; bar: string; track: string }
-> = {
-  Q1: { labelText: 'text-[#0F766E]', bar: 'bg-[#0D9488]', track: 'bg-[#CCFBF1]' },
-  Q2: { labelText: 'text-[#1D4ED8]', bar: 'bg-[#2563EB]', track: 'bg-[#DBEAFE]' },
-  Q3: { labelText: 'text-[#6D28D9]', bar: 'bg-[#7C3AED]', track: 'bg-[#EDE9FE]' },
-  Q4: { labelText: 'text-[#B45309]', bar: 'bg-[#D97706]', track: 'bg-[#FEF3C7]' },
-};
 
 export function OverviewView({
   summary,
   budgetSources = [],
   entries,
   quotations = [],
+  bphItems = [],
   revisions,
   readOnly = false,
   syncReminder = null,
@@ -105,11 +97,6 @@ export function OverviewView({
     [budgetSources, entries, quotations, summary.fiscalYear]
   );
 
-  const categoryQuarterRows = useMemo(
-    () => buildCategoryQuarterUtilization(budgetSources, entries, quotations, summary.fiscalYear),
-    [budgetSources, entries, quotations, summary.fiscalYear]
-  );
-
   const filteredRollups = useMemo(() => {
     if (selectedQuarter === 'ALL') return sourceRollups;
     const qNum = Number(selectedQuarter.replace('Q', ''));
@@ -119,6 +106,11 @@ export function OverviewView({
   const sourcePools = useMemo(
     () => buildSourceCategorySummary(filteredRollups),
     [filteredRollups]
+  );
+
+  const periodBphTax = useMemo(
+    () => buildBphTaxBreakdown(entries, bphItems, summary.fiscalYear, selectedQuarter),
+    [entries, bphItems, summary.fiscalYear, selectedQuarter]
   );
 
   // Quarter-aware KPI numbers so clicking Q1/Q2/Q3/Q4 dynamically updates the entire dashboard!
@@ -368,51 +360,70 @@ export function OverviewView({
           </div>
         </button>
 
-        {/* Card 2: Total SP (SAP) (Royal Blue) */}
-        <button
-          type="button"
-          onClick={() =>
-            onOpenDrilldown({
-              title: `Rincian SP Budget ${activeMetrics.label}`,
-              subtitle: `Menampilkan ${activeMetrics.spCount} SP aktif`,
-              quarterFilter: selectedQuarter === 'ALL' ? undefined : selectedQuarter,
-              scope: 'SP',
-            })
-          }
-          className="text-left bg-[#EFF6FF] border border-[#BFDBFE] hover:border-[#2563EB] rounded-2xl p-4 transition-all cursor-pointer group"
-        >
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-sm font-extrabold text-[#1D4ED8]">2. Total SP (SAP)</span>
-            <span className="text-xs font-bold text-[#2563EB] group-hover:translate-x-0.5 transition-transform">
-              Detail SP →
-            </span>
-          </div>
-          <div className="mt-2 font-display text-2xl font-extrabold text-[#0F172A] tabular-nums tracking-tight">
-            {formatRupiahCompact(activeMetrics.spBudget)}
-          </div>
-          <div className="mt-1.5 text-sm font-semibold tabular-nums flex items-center gap-1.5">
-            {isSpareNegative ? (
-              <span className="inline-flex items-center gap-1 text-[#E11D48]">
-                <AlertCircle className="w-4 h-4 shrink-0" />
-                Over {formatRupiahCompact(Math.abs(activeMetrics.spareSp))}
+        {/* Card 2: Total SP (SAP) — Separate Clicks for SP vs Sisa SP */}
+        <div className="bg-[#EFF6FF] border border-[#BFDBFE] hover:border-[#2563EB] rounded-2xl p-4 transition-all flex flex-col justify-between">
+          <button
+            type="button"
+            onClick={() =>
+              onOpenDrilldown({
+                title: `Rincian SP Budget ${activeMetrics.label}`,
+                subtitle: `Khusus daftar ${activeMetrics.spCount} SP aktif (tanpa Aktual/BPH)`,
+                quarterFilter: selectedQuarter === 'ALL' ? undefined : selectedQuarter,
+                scope: 'SP',
+              })
+            }
+            className="text-left w-full cursor-pointer group"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm font-extrabold text-[#1D4ED8]">2. Total SP (SAP)</span>
+              <span className="text-xs font-bold text-[#2563EB] group-hover:translate-x-0.5 transition-transform">
+                Detail SP →
               </span>
-            ) : (
-              <span className="text-[#1D4ED8]">
-                {activeMetrics.spCount} SP · Sisa {formatRupiahCompact(activeMetrics.spareSp)}
-              </span>
-            )}
-          </div>
-        </button>
+            </div>
+            <div className="mt-2 font-display text-2xl font-extrabold text-[#0F172A] tabular-nums tracking-tight">
+              {formatRupiahCompact(activeMetrics.spBudget)}
+            </div>
+          </button>
 
-        {/* Card 3: Aktual SP (Vivid Violet) */}
+          <div className="mt-2 pt-1.5 border-t border-[#DBEAFE] flex items-center justify-between gap-2 text-xs font-bold tabular-nums">
+            <span className="text-[#475569]">{activeMetrics.spCount} SP</span>
+            <button
+              type="button"
+              onClick={() =>
+                onOpenDrilldown({
+                  title: `Rincian Sisa SP ${activeMetrics.label}`,
+                  subtitle: 'Khusus sisa budget masing-masing SP (SP Final dikurangi Aktual)',
+                  quarterFilter: selectedQuarter === 'ALL' ? undefined : selectedQuarter,
+                  scope: 'SPARE_SP',
+                })
+              }
+              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border transition-colors cursor-pointer ${
+                isSpareNegative
+                  ? 'text-[#BE123C] bg-[#FFF1F2] border-[#FECDD3] hover:bg-[#FFE4E6]'
+                  : 'text-[#0F766E] bg-white border-[#99F6E4] hover:bg-[#ECFDF5]'
+              }`}
+            >
+              {isSpareNegative ? (
+                <>
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                  Over {formatRupiahCompact(Math.abs(activeMetrics.spareSp))}
+                </>
+              ) : (
+                <>Sisa {formatRupiahCompact(activeMetrics.spareSp)} →</>
+              )}
+            </button>
+          </div>
+        </div>
+
+        {/* Card 3: Aktual SP (Vivid Violet) — Strictly Actual Only */}
         <button
           type="button"
           onClick={() =>
             onOpenDrilldown({
-              title: `Rincian Actual & BPH ${activeMetrics.label}`,
-              subtitle: 'Realisasi Aktual SP beserta bagian khusus BPH / Sponsor Produk',
+              title: `Rincian Aktual SP ${activeMetrics.label}`,
+              subtitle: 'Khusus realisasi Aktual SP (Quotation / PO / E-Approval)',
               quarterFilter: selectedQuarter === 'ALL' ? undefined : selectedQuarter,
-              scope: 'ACTUAL_WITH_BPH',
+              scope: 'ACTUAL',
             })
           }
           className="text-left bg-[#F5F3FF] border border-[#DDD6FE] hover:border-[#7C3AED] rounded-2xl p-4 transition-all cursor-pointer group"
@@ -436,13 +447,13 @@ export function OverviewView({
           </div>
         </button>
 
-        {/* Card 4: BPH & Pajak (Warm Amber) */}
+        {/* Card 4: BPH & Pajak (Warm Amber) — Strictly BPH Only */}
         <button
           type="button"
           onClick={() =>
             onOpenDrilldown({
               title: `Rincian BPH & Pajak ${activeMetrics.label}`,
-              subtitle: 'COGS, Basic Price, Gross Up PPh (2% / 2,5% / 5%), dan PPN 11%',
+              subtitle: 'Khusus BPH / Sponsor Produk: Basic Price, Gross Up PPh, dan PPN 11%',
               quarterFilter: selectedQuarter === 'ALL' ? undefined : selectedQuarter,
               scope: 'BPH',
             })
@@ -452,15 +463,15 @@ export function OverviewView({
           <div className="flex items-center justify-between gap-2">
             <span className="text-sm font-extrabold text-[#B45309]">BPH / Sponsor Produk</span>
             <span className="text-xs font-bold text-[#D97706] group-hover:translate-x-0.5 transition-transform">
-              {activeMetrics.bphCount} proses →
+              {periodBphTax.bphCount} proses →
             </span>
           </div>
           <div className="mt-2 font-display text-2xl font-extrabold text-[#0F172A] tabular-nums tracking-tight">
-            {formatRupiahCompact(activeMetrics.bphActual)}
+            {formatRupiahCompact(periodBphTax.totalBasic)}
           </div>
           <div className="mt-1.5 text-sm font-semibold text-[#B45309] tabular-nums">
-            PPh {formatRupiahCompact(activeMetrics.bphPph)} · PPN{' '}
-            {formatRupiahCompact(activeMetrics.bphPpn)}
+            PPh {formatRupiahCompact(periodBphTax.totalPph)} · PPN{' '}
+            {formatRupiahCompact(periodBphTax.totalPpn)}
           </div>
         </button>
       </div>
@@ -483,7 +494,7 @@ export function OverviewView({
               onClick={() => onJumpToSchedule('monthly')}
               className="text-sm font-bold text-[#2563EB] hover:underline cursor-pointer"
             >
-              Bulanan →
+              SP Monitoring →
             </button>
           </div>
           <div className="h-64 w-full flex-1">
@@ -570,15 +581,15 @@ export function OverviewView({
           </div>
         </section>
 
-        {/* Right: Category Utilization per Quarter (Q1–Q4 Progress Lines) */}
+        {/* Right: Restored Single-Bar Category Utilization (Synced with Selected Period) */}
         <section className="xl:col-span-5 bg-white border border-[#DCE3EC] rounded-2xl p-4 sm:p-5 flex flex-col">
           <div className="mb-3 flex items-center justify-between gap-2">
             <div>
               <h2 className="font-display text-base font-extrabold text-[#0F172A]">
-                Utilisasi per Kategori Budget (Per Quarter)
+                Utilisasi per Kategori Budget ({activeMetrics.label})
               </h2>
               <p className="text-xs text-[#64748B]">
-                Garis progres Q1–Q4 per kategori · Klik quarter untuk lihat rincian
+                Realisasi Aktual terhadap Budget Approval · Klik kategori untuk lihat detail
               </p>
             </div>
             <button
@@ -590,92 +601,64 @@ export function OverviewView({
             </button>
           </div>
 
-          {categoryQuarterRows.length === 0 ? (
+          {sourcePools.groups.length === 0 ? (
             <div className="flex-1 flex items-center justify-center text-sm text-[#64748B] py-8">
-              Belum ada Budget Source pada FY{summary.fiscalYear}.
+              Belum ada Budget Source pada periode {activeMetrics.label}.
             </div>
           ) : (
-            <div className="space-y-3 flex-1 overflow-y-auto max-h-[360px] pr-1">
-              {categoryQuarterRows.map((cat, idx) => {
+            <div className="space-y-3 flex-1 overflow-y-auto max-h-[300px] pr-1">
+              {sourcePools.groups.map((cat, idx) => {
                 const palette = CATEGORY_COLORS[idx % CATEGORY_COLORS.length];
+                const pct =
+                  cat.currentApproved > 0
+                    ? (cat.actualUsed / cat.currentApproved) * 100
+                    : cat.spAllocated > 0
+                      ? (cat.actualUsed / cat.spAllocated) * 100
+                      : 0;
+                const clamped = Math.min(Math.max(pct, 0), 100);
+                const isOver = pct > 100;
                 return (
-                  <div
-                    key={cat.category}
-                    className="rounded-xl border border-[#E2E8F0] bg-[#FAFCFF] p-3 space-y-2"
+                  <button
+                    key={cat.label}
+                    type="button"
+                    onClick={() => onJumpToWorkspace('hierarchy', selectedQuarter)}
+                    className="w-full text-left rounded-xl border border-[#E2E8F0] hover:border-[#94A3B8] bg-[#FAFCFF] hover:bg-white p-3 transition-all cursor-pointer"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className={`text-sm font-extrabold ${palette.text}`}>
-                        {cat.category}
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                      <span className={`text-sm font-extrabold ${palette.text} truncate`}>
+                        {cat.label}
                       </span>
-                      <span className="text-xs font-bold tabular-nums text-[#334155]">
+                      <span
+                        className={`text-sm font-extrabold tabular-nums shrink-0 ${
+                          isOver ? 'text-[#E11D48]' : palette.text
+                        }`}
+                      >
+                        {pct.toFixed(1)}%
+                      </span>
+                    </div>
+                    <div className={`h-2.5 w-full rounded-full overflow-hidden ${palette.track}`}>
+                      <div
+                        className={`h-full rounded-full transition-all duration-300 ${
+                          isOver ? 'bg-[#E11D48]' : palette.bar
+                        }`}
+                        style={{ width: `${clamped}%` }}
+                      />
+                    </div>
+                    <div className="mt-1.5 flex items-center justify-between gap-2 text-xs text-[#475569] tabular-nums">
+                      <span>
+                        Aktual{' '}
                         <strong className="text-[#0F172A]">
-                          {formatRupiahCompact(cat.totalActual)}
-                        </strong>{' '}
-                        / {formatRupiahCompact(cat.totalApproved)}{' '}
-                        <span className={`ml-1 font-extrabold ${palette.text}`}>
-                          ({cat.totalUtilizationPct.toFixed(0)}%)
-                        </span>
+                          {formatRupiahCompact(cat.actualUsed)}
+                        </strong>
+                      </span>
+                      <span>
+                        SP {formatRupiahCompact(cat.spAllocated)} · Approval{' '}
+                        <strong className="text-[#334155]">
+                          {formatRupiahCompact(cat.currentApproved)}
+                        </strong>
                       </span>
                     </div>
-
-                    {/* 4 Per-Quarter Progress Lines (Q1, Q2, Q3, Q4) */}
-                    <div className="space-y-1.5">
-                      {(['Q1', 'Q2', 'Q3', 'Q4'] as const).map((qKey) => {
-                        const qb = cat.quarters[qKey];
-                        const qStyle = QUARTER_BAR_STYLES[qKey];
-                        const pct = qb.utilizationPct;
-                        const clamped = Math.min(Math.max(pct, 0), 100);
-                        const isOver = pct > 100;
-                        const isDimmed = selectedQuarter !== 'ALL' && selectedQuarter !== qKey;
-
-                        return (
-                          <button
-                            key={qKey}
-                            type="button"
-                            onClick={() => onJumpToWorkspace('hierarchy', qKey)}
-                            className={`w-full text-left flex items-center gap-2 rounded-lg px-1.5 py-0.5 hover:bg-white transition-all cursor-pointer ${
-                              isDimmed ? 'opacity-40' : 'opacity-100'
-                            }`}
-                            title={`${cat.category} ${qKey}: Aktual ${formatRupiah(qb.actualAmount)} / Approval ${formatRupiah(qb.approvedAmount)}`}
-                          >
-                            <span
-                              className={`w-6 text-xs font-extrabold shrink-0 ${qStyle.labelText}`}
-                            >
-                              {qKey}
-                            </span>
-
-                            <div
-                              className={`flex-1 h-2 rounded-full overflow-hidden ${
-                                qb.hasData ? qStyle.track : 'bg-[#EEF2F7]'
-                              }`}
-                            >
-                              <div
-                                className={`h-full rounded-full transition-all duration-300 ${
-                                  isOver ? 'bg-[#E11D48]' : qStyle.bar
-                                }`}
-                                style={{ width: qb.hasData ? `${clamped}%` : '0%' }}
-                              />
-                            </div>
-
-                            <span className="w-[106px] text-right text-[11px] tabular-nums text-[#475569] shrink-0 whitespace-nowrap">
-                              {qb.hasData ? (
-                                <>
-                                  <strong className={isOver ? 'text-[#E11D48]' : 'text-[#0F172A]'}>
-                                    {pct.toFixed(0)}%
-                                  </strong>{' '}
-                                  <span className="text-[#64748B]">
-                                    ({formatRupiahCompact(qb.approvedAmount).replace('Rp ', '')})
-                                  </span>
-                                </>
-                              ) : (
-                                <span className="text-[#94A3B8]">—</span>
-                              )}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
+                  </button>
                 );
               })}
             </div>
@@ -685,18 +668,23 @@ export function OverviewView({
 
       {/* Compact Bottom Split: Quarter Summary Table + Tabbed BPH/Revisions */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
-        {/* Quarter Summary Table */}
+        {/* Quarter Summary Table — Every Metric Cell Opens ONLY That Metric */}
         <section className="xl:col-span-7 bg-white border border-[#DCE3EC] rounded-2xl overflow-hidden flex flex-col">
           <div className="px-4 py-3 border-b border-[#DCE3EC] bg-[#F8FAFC] flex items-center justify-between gap-2">
-            <h2 className="font-display text-base font-extrabold text-[#0F172A]">
-              Ringkasan Quarter FY{summary.fiscalYear}
-            </h2>
+            <div>
+              <h2 className="font-display text-base font-extrabold text-[#0F172A]">
+                Ringkasan Quarter FY{summary.fiscalYear}
+              </h2>
+              <p className="text-xs text-[#64748B]">
+                Klik angka SP, Aktual, Sisa SP, atau BPH untuk membuka detail khusus kolom tersebut
+              </p>
+            </div>
             <button
               type="button"
               onClick={() => onJumpToWorkspace('hierarchy')}
               className="text-sm font-bold text-[#2563EB] hover:underline cursor-pointer whitespace-nowrap"
             >
-              Budget &amp; SP →
+              SP Activity Details →
             </button>
           </div>
           <div className="overflow-x-auto flex-1">
@@ -725,39 +713,96 @@ export function OverviewView({
                   return (
                     <tr
                       key={q.quarterLabel}
-                      onClick={() =>
-                        onOpenDrilldown({
-                          title: `Detail ${q.quarterLabel} FY${summary.fiscalYear} (${q.monthsRangeLabel})`,
-                          subtitle: 'Rincian seluruh SP, Aktual, dan BPH pada quarter efektif ini',
-                          quarterFilter: q.quarterLabel,
-                          scope: 'ALL',
-                        })
-                      }
-                      className={`hover:bg-[#EFF6FF]/60 transition-colors cursor-pointer ${
-                        isHighlighted ? 'bg-[#EFF6FF]/75' : ''
+                      className={`hover:bg-[#F8FAFC] transition-colors ${
+                        isHighlighted ? 'bg-[#EFF6FF]/65' : ''
                       }`}
                     >
-                      <td className="py-3 px-4 whitespace-nowrap">
-                        <span className={`font-extrabold mr-2 ${qColor}`}>{q.quarterLabel}</span>
-                        <span className="text-xs text-[#64748B]">{q.monthsRangeLabel}</span>
+                      <td className="py-2.5 px-4 whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenDrilldown({
+                              title: `Ringkasan Lengkap ${q.quarterLabel} FY${summary.fiscalYear}`,
+                              subtitle: `Periode ${q.monthsRangeLabel}`,
+                              quarterFilter: q.quarterLabel,
+                              scope: 'ALL',
+                            })
+                          }
+                          className="text-left hover:underline cursor-pointer"
+                        >
+                          <span className={`font-extrabold mr-2 ${qColor}`}>{q.quarterLabel}</span>
+                          <span className="text-xs text-[#64748B]">{q.monthsRangeLabel}</span>
+                        </button>
                       </td>
-                      <td className="py-3 px-3 text-right font-semibold text-[#0F172A] tabular-nums whitespace-nowrap">
-                        {formatRupiahCompact(q.spBudget)}
+                      <td className="py-2.5 px-2 text-right tabular-nums whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenDrilldown({
+                              title: `Daftar SP ${q.quarterLabel} FY${summary.fiscalYear}`,
+                              subtitle: `Khusus SP pada ${q.monthsRangeLabel}`,
+                              quarterFilter: q.quarterLabel,
+                              scope: 'SP',
+                            })
+                          }
+                          className="px-2 py-1 rounded-lg font-bold text-[#1D4ED8] hover:bg-[#EFF6FF] transition-colors cursor-pointer"
+                        >
+                          {formatRupiahCompact(q.spBudget)}
+                        </button>
                       </td>
-                      <td className="py-3 px-3 text-right font-bold text-[#6D28D9] tabular-nums whitespace-nowrap">
-                        {formatRupiahCompact(q.actualAmount)}
+                      <td className="py-2.5 px-2 text-right tabular-nums whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenDrilldown({
+                              title: `Aktual SP ${q.quarterLabel} FY${summary.fiscalYear}`,
+                              subtitle: `Khusus realisasi Aktual SP pada ${q.monthsRangeLabel}`,
+                              quarterFilter: q.quarterLabel,
+                              scope: 'ACTUAL',
+                            })
+                          }
+                          className="px-2 py-1 rounded-lg font-bold text-[#6D28D9] hover:bg-[#F5F3FF] transition-colors cursor-pointer"
+                        >
+                          {formatRupiahCompact(q.actualAmount)}
+                        </button>
                       </td>
-                      <td
-                        className={`py-3 px-3 text-right font-bold tabular-nums whitespace-nowrap ${
-                          q.spareSp < 0 ? 'text-[#E11D48]' : 'text-[#0F766E]'
-                        }`}
-                      >
-                        {formatRupiahCompact(q.spareSp)}
+                      <td className="py-2.5 px-2 text-right tabular-nums whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenDrilldown({
+                              title: `Sisa SP ${q.quarterLabel} FY${summary.fiscalYear}`,
+                              subtitle: `Khusus sisa budget SP pada ${q.monthsRangeLabel}`,
+                              quarterFilter: q.quarterLabel,
+                              scope: 'SPARE_SP',
+                            })
+                          }
+                          className={`px-2 py-1 rounded-lg font-bold transition-colors cursor-pointer ${
+                            q.spareSp < 0
+                              ? 'text-[#E11D48] hover:bg-[#FFF1F2]'
+                              : 'text-[#0F766E] hover:bg-[#ECFDF5]'
+                          }`}
+                        >
+                          {formatRupiahCompact(q.spareSp)}
+                        </button>
                       </td>
-                      <td className="py-3 px-3 text-right font-semibold text-[#B45309] tabular-nums whitespace-nowrap">
-                        {formatRupiahCompact(q.bphActual)}
+                      <td className="py-2.5 px-2 text-right tabular-nums whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenDrilldown({
+                              title: `BPH / Sponsor Produk ${q.quarterLabel} FY${summary.fiscalYear}`,
+                              subtitle: `Khusus BPH pada ${q.monthsRangeLabel}`,
+                              quarterFilter: q.quarterLabel,
+                              scope: 'BPH',
+                            })
+                          }
+                          className="px-2 py-1 rounded-lg font-bold text-[#B45309] hover:bg-[#FFFBEB] transition-colors cursor-pointer"
+                        >
+                          {formatRupiahCompact(q.bphActual)}
+                        </button>
                       </td>
-                      <td className="py-3 px-4 text-right font-extrabold text-[#334155] tabular-nums whitespace-nowrap">
+                      <td className="py-2.5 px-4 text-right font-extrabold text-[#334155] tabular-nums whitespace-nowrap">
                         {q.spBudget > 0 ? `${q.utilizationPct.toFixed(1)}%` : '—'}
                       </td>
                     </tr>
@@ -766,24 +811,70 @@ export function OverviewView({
               </tbody>
               <tfoot>
                 <tr className="bg-[#EFF6FF] border-t border-[#BFDBFE] font-extrabold text-sm text-[#0F172A]">
-                  <td className="py-3 px-4 whitespace-nowrap">Total FY{summary.fiscalYear}</td>
-                  <td className="py-3 px-3 text-right tabular-nums whitespace-nowrap">
-                    {formatRupiahCompact(summary.totalSpBudget)}
+                  <td className="py-2.5 px-4 whitespace-nowrap">Total FY{summary.fiscalYear}</td>
+                  <td className="py-2.5 px-2 text-right tabular-nums whitespace-nowrap">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenDrilldown({
+                          title: `Daftar SP FY${summary.fiscalYear}`,
+                          subtitle: `Khusus seluruh SP pada FY${summary.fiscalYear}`,
+                          scope: 'SP',
+                        })
+                      }
+                      className="px-2 py-1 rounded-lg text-[#1D4ED8] hover:bg-white transition-colors cursor-pointer"
+                    >
+                      {formatRupiahCompact(summary.totalSpBudget)}
+                    </button>
                   </td>
-                  <td className="py-3 px-3 text-right text-[#6D28D9] tabular-nums whitespace-nowrap">
-                    {formatRupiahCompact(summary.totalActual)}
+                  <td className="py-2.5 px-2 text-right tabular-nums whitespace-nowrap">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenDrilldown({
+                          title: `Aktual SP FY${summary.fiscalYear}`,
+                          subtitle: `Khusus seluruh realisasi Aktual SP FY${summary.fiscalYear}`,
+                          scope: 'ACTUAL',
+                        })
+                      }
+                      className="px-2 py-1 rounded-lg text-[#6D28D9] hover:bg-white transition-colors cursor-pointer"
+                    >
+                      {formatRupiahCompact(summary.totalActual)}
+                    </button>
                   </td>
-                  <td
-                    className={`py-3 px-3 text-right tabular-nums whitespace-nowrap ${
-                      summary.totalSpareSp < 0 ? 'text-[#E11D48]' : 'text-[#0F766E]'
-                    }`}
-                  >
-                    {formatRupiahCompact(summary.totalSpareSp)}
+                  <td className="py-2.5 px-2 text-right tabular-nums whitespace-nowrap">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenDrilldown({
+                          title: `Sisa SP FY${summary.fiscalYear}`,
+                          subtitle: `Khusus sisa budget seluruh SP FY${summary.fiscalYear}`,
+                          scope: 'SPARE_SP',
+                        })
+                      }
+                      className={`px-2 py-1 rounded-lg hover:bg-white transition-colors cursor-pointer ${
+                        summary.totalSpareSp < 0 ? 'text-[#E11D48]' : 'text-[#0F766E]'
+                      }`}
+                    >
+                      {formatRupiahCompact(summary.totalSpareSp)}
+                    </button>
                   </td>
-                  <td className="py-3 px-3 text-right text-[#B45309] tabular-nums whitespace-nowrap">
-                    {formatRupiahCompact(summary.totalBphActual)}
+                  <td className="py-2.5 px-2 text-right tabular-nums whitespace-nowrap">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenDrilldown({
+                          title: `BPH / Sponsor Produk FY${summary.fiscalYear}`,
+                          subtitle: `Khusus seluruh transaksi BPH FY${summary.fiscalYear}`,
+                          scope: 'BPH',
+                        })
+                      }
+                      className="px-2 py-1 rounded-lg text-[#B45309] hover:bg-white transition-colors cursor-pointer"
+                    >
+                      {formatRupiahCompact(summary.totalBphActual)}
+                    </button>
                   </td>
-                  <td className="py-3 px-4 text-right tabular-nums whitespace-nowrap">
+                  <td className="py-2.5 px-4 text-right tabular-nums whitespace-nowrap">
                     {summary.totalSpBudget > 0 ? `${summary.utilizationPct.toFixed(1)}%` : '—'}
                   </td>
                 </tr>
@@ -792,7 +883,7 @@ export function OverviewView({
           </div>
         </section>
 
-        {/* Compact Interactive Tabbed Card: Rekap BPH | Riwayat Terbaru */}
+        {/* Compact Interactive Tabbed Card: Rekap Pajak BPH (Period-Synced) | Riwayat Terbaru */}
         <section className="xl:col-span-5 bg-white border border-[#DCE3EC] rounded-2xl overflow-hidden flex flex-col">
           <div className="px-4 py-2.5 border-b border-[#DCE3EC] bg-[#F8FAFC] flex items-center justify-between gap-2">
             <div className="inline-flex items-center p-0.5 bg-[#E2E8F0]/70 rounded-lg" role="tablist">
@@ -807,7 +898,7 @@ export function OverviewView({
                     : 'text-[#475569] hover:text-[#0F172A]'
                 }`}
               >
-                Rekap Pajak BPH
+                Rekap Pajak BPH ({selectedQuarter === 'ALL' ? 'Yearly' : selectedQuarter})
               </button>
               <button
                 type="button"
@@ -840,20 +931,23 @@ export function OverviewView({
               <table className="w-full text-sm border-collapse">
                 <thead>
                   <tr className="bg-[#FFFBEB]/70 border-b border-[#FDE68A] text-xs font-bold text-[#92400E]">
-                    <th className="py-2.5 px-4 text-left whitespace-nowrap">Tarif PPh</th>
+                    <th className="py-2.5 px-4 text-left whitespace-nowrap">
+                      Tarif PPh · {periodBphTax.periodLabel}
+                    </th>
                     <th className="py-2.5 px-2.5 text-right whitespace-nowrap">Basic</th>
                     <th className="py-2.5 px-2.5 text-right whitespace-nowrap">PPh</th>
                     <th className="py-2.5 px-4 text-right whitespace-nowrap">PPN 11%</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#EEF2F7]">
-                  {summary.pphBreakdown.map((row) => (
+                  {periodBphTax.pphBreakdown.map((row) => (
                     <tr
                       key={row.rate}
                       onClick={() =>
                         onOpenDrilldown({
-                          title: `Detail BPH — ${row.label} (${row.description})`,
-                          subtitle: 'Transaksi BPH / sponsor produk Panasonic',
+                          title: `Detail BPH ${activeMetrics.label} — ${row.label}`,
+                          subtitle: `Khusus transaksi BPH (${row.description})`,
+                          quarterFilter: selectedQuarter === 'ALL' ? undefined : selectedQuarter,
                           scope: 'BPH',
                         })
                       }
@@ -882,15 +976,17 @@ export function OverviewView({
                 </tbody>
                 <tfoot>
                   <tr className="bg-[#FFFBEB] border-t border-[#FDE68A] font-extrabold text-sm text-[#0F172A]">
-                    <td className="py-2.5 px-4">Total ({summary.bphCount})</td>
+                    <td className="py-2.5 px-4">
+                      Total ({periodBphTax.bphCount} proses)
+                    </td>
                     <td className="py-2.5 px-2.5 text-right tabular-nums whitespace-nowrap">
-                      {formatRupiahCompact(summary.totalBphActual)}
+                      {formatRupiahCompact(periodBphTax.totalBasic)}
                     </td>
                     <td className="py-2.5 px-2.5 text-right text-[#B45309] tabular-nums whitespace-nowrap">
-                      {formatRupiahCompact(summary.totalBphPph)}
+                      {formatRupiahCompact(periodBphTax.totalPph)}
                     </td>
                     <td className="py-2.5 px-4 text-right text-[#475569] tabular-nums whitespace-nowrap">
-                      {formatRupiahCompact(summary.totalBphPpn)}
+                      {formatRupiahCompact(periodBphTax.totalPpn)}
                     </td>
                   </tr>
                 </tfoot>

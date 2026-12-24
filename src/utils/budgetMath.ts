@@ -2634,5 +2634,146 @@ export function buildCategoryQuarterUtilization(
   return rows.sort((a, b) => b.totalApproved - a.totalApproved || a.category.localeCompare(b.category, 'id-ID'));
 }
 
+export interface BphQuarterSummary {
+  quarter: QuarterKey;
+  quarterNum: 1 | 2 | 3 | 4;
+  bphCount: number;
+  itemCount: number;
+  totalBasic: number;
+  totalCogs: number;
+  totalGrossUp: number;
+  totalPph: number;
+  totalPpn: number;
+  totalCost: number;
+}
+
+export interface BphTaxBreakdownResult {
+  periodLabel: string;
+  quarterFilter: 'ALL' | QuarterKey;
+  bphCount: number;
+  itemCount: number;
+  totalBasic: number;
+  totalCogs: number;
+  totalGrossUp: number;
+  totalPph: number;
+  totalPpn: number;
+  totalCost: number;
+  pphBreakdown: PphBreakdownRow[];
+  byQuarter: Record<QuarterKey, BphQuarterSummary>;
+}
+
+/**
+ * Aggregates BPH tax breakdown (PPh 5%, 2%, 2.5%, PPN 11%, Basic Price, COGS)
+ * filtered by Yearly ('ALL') or a specific Panasonic Fiscal Quarter ('Q1'–'Q4'),
+ * while also returning the full Q1–Q4 summary breakdown for the Fiscal Year.
+ */
+export function buildBphTaxBreakdown(
+  entries: BudgetEntry[],
+  bphItems: BphLineItem[],
+  fiscalYear: number,
+  quarterFilter: 'ALL' | QuarterKey = 'ALL'
+): BphTaxBreakdownResult {
+  const fyBphEntries = entries.filter(
+    (e) => e.entryType === 'BPH' && e.fiscalYear === fiscalYear
+  );
+
+  const byQuarter: Record<QuarterKey, BphQuarterSummary> = {
+    Q1: { quarter: 'Q1', quarterNum: 1, bphCount: 0, itemCount: 0, totalBasic: 0, totalCogs: 0, totalGrossUp: 0, totalPph: 0, totalPpn: 0, totalCost: 0 },
+    Q2: { quarter: 'Q2', quarterNum: 2, bphCount: 0, itemCount: 0, totalBasic: 0, totalCogs: 0, totalGrossUp: 0, totalPph: 0, totalPpn: 0, totalCost: 0 },
+    Q3: { quarter: 'Q3', quarterNum: 3, bphCount: 0, itemCount: 0, totalBasic: 0, totalCogs: 0, totalGrossUp: 0, totalPph: 0, totalPpn: 0, totalCost: 0 },
+    Q4: { quarter: 'Q4', quarterNum: 4, bphCount: 0, itemCount: 0, totalBasic: 0, totalCogs: 0, totalGrossUp: 0, totalPph: 0, totalPpn: 0, totalCost: 0 },
+  };
+
+  const pphMap = new Map<BphPphRate, PphBreakdownRow>();
+  for (const opt of PPH_OPTIONS) {
+    pphMap.set(opt.rate, {
+      rate: opt.rate,
+      label: `PPh ${opt.label}`,
+      description: opt.shortDesc,
+      entryCount: 0,
+      grossAmount: 0,
+      pphAmount: 0,
+      ppnAmount: 0,
+      netAmount: 0,
+    });
+  }
+
+  let bphCount = 0;
+  let itemCount = 0;
+  let totalBasic = 0;
+  let totalCogs = 0;
+  let totalGrossUp = 0;
+  let totalPph = 0;
+  let totalPpn = 0;
+
+  for (const bph of fyBphEntries) {
+    const { month } = parseIsoDate(bph.transactionDate);
+    const qNum = getPanasonicQuarter(month);
+    const qKey = `Q${qNum}` as QuarterKey;
+    const effItems = getEffectiveBphItems(bph, bphItems);
+
+    let entryBasic = 0;
+    let entryCogs = 0;
+    let entryGross = 0;
+    let entryPph = 0;
+    let entryPpn = 0;
+
+    for (const item of effItems) {
+      entryBasic += item.basicPrice;
+      entryCogs += item.cogs;
+      entryGross += item.grossUpPph;
+      entryPph += item.pphAmount;
+      entryPpn += item.ppnAmount;
+    }
+
+    const qBucket = byQuarter[qKey];
+    qBucket.bphCount += 1;
+    qBucket.itemCount += effItems.length;
+    qBucket.totalBasic += entryBasic;
+    qBucket.totalCogs += entryCogs;
+    qBucket.totalGrossUp += entryGross;
+    qBucket.totalPph += entryPph;
+    qBucket.totalPpn += entryPpn;
+    qBucket.totalCost += entryBasic + entryPph + entryPpn;
+
+    if (quarterFilter === 'ALL' || quarterFilter === qKey) {
+      bphCount += 1;
+      itemCount += effItems.length;
+      totalBasic += entryBasic;
+      totalCogs += entryCogs;
+      totalGrossUp += entryGross;
+      totalPph += entryPph;
+      totalPpn += entryPpn;
+
+      for (const item of effItems) {
+        const pphRow = pphMap.get(item.pphRate);
+        if (pphRow) {
+          pphRow.entryCount += 1;
+          pphRow.netAmount += item.basicPrice;
+          pphRow.pphAmount += item.pphAmount;
+          pphRow.ppnAmount += item.ppnAmount;
+          pphRow.grossAmount += item.grossUpPph;
+        }
+      }
+    }
+  }
+
+  return {
+    periodLabel: quarterFilter === 'ALL' ? `FY${fiscalYear} (Yearly)` : `${quarterFilter} FY${fiscalYear}`,
+    quarterFilter,
+    bphCount,
+    itemCount,
+    totalBasic,
+    totalCogs,
+    totalGrossUp,
+    totalPph,
+    totalPpn,
+    totalCost: totalBasic + totalPph + totalPpn,
+    pphBreakdown: Array.from(pphMap.values()),
+    byQuarter,
+  };
+}
+
+
 
 

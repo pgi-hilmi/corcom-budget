@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { ArrowRightLeft, X } from 'lucide-react';
 import {
   type BphLineItem,
@@ -40,6 +41,16 @@ export function SummaryDetailDrawer({
   onOpenSpHistory,
   onOpenReviseQuotation,
 }: SummaryDetailDrawerProps) {
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
+
   const spMap = new Map(
     entries.filter((e) => e.entryType === 'STANDARD').map((e) => [e.id, e])
   );
@@ -59,15 +70,19 @@ export function SummaryDetailDrawer({
   const scope = drilldown.scope ?? 'ALL';
 
   const includeSp = scope === 'ALL' || scope === 'SP';
+  const includeSpareSp = scope === 'SPARE_SP';
   const includeActual = scope === 'ALL' || scope === 'ACTUAL' || scope === 'ACTUAL_WITH_BPH';
   const includeBph = scope === 'ALL' || scope === 'ACTUAL_WITH_BPH' || scope === 'BPH';
 
-  const spItems = includeSp
-    ? entries
-        .filter((e) => e.entryType === 'STANDARD' && e.fiscalYear === fiscalYear)
-        .filter((e) => matchesDateOrQuarter(e.transactionDate, resolveSpEffectiveQuarter(e).quarterLabel))
-        .sort((a, b) => a.transactionDate.localeCompare(b.transactionDate))
-    : [];
+  const spItems =
+    includeSp || includeSpareSp
+      ? entries
+          .filter((e) => e.entryType === 'STANDARD' && e.fiscalYear === fiscalYear)
+          .filter((e) =>
+            matchesDateOrQuarter(e.transactionDate, resolveSpEffectiveQuarter(e).quarterLabel)
+          )
+          .sort((a, b) => a.transactionDate.localeCompare(b.transactionDate))
+      : [];
 
   const qtnItems = includeActual
     ? quotations
@@ -91,6 +106,7 @@ export function SummaryDetailDrawer({
     : [];
 
   const sumSp = spItems.reduce((s, e) => s + e.spAmount, 0);
+  const sumSpareSp = spItems.reduce((s, e) => s + (e.spAmount - getSpActualAmount(e, quotations)), 0);
   const sumActual = qtnItems.reduce((s, q) => s + q.amount, 0);
   const sumBph = bphItems.reduce((s, b) => s + (b.basicPrice ?? b.eApprovalAmount), 0);
   const sumPph = bphItems.reduce((s, b) => s + b.pphAmount, 0);
@@ -127,31 +143,55 @@ export function SummaryDetailDrawer({
           </button>
         </div>
 
-        {/* Dynamic Totals Bar based on scope (Req b) */}
+        {/* Dynamic Totals Bar strictly matching active scope */}
         <div className="px-6 py-3.5 bg-[#FCFDFE] border-b border-[#DCE3EC] flex flex-wrap items-center gap-6 text-sm font-mono tabular-nums shrink-0">
           {includeSp && (
             <div>
               <div className="font-sans text-xs font-medium text-[#475569]">
-                SP ({spItems.length})
+                Total SP ({spItems.length})
               </div>
-              <div className="font-bold text-[#2B5B8C] mt-0.5">{formatRupiah(sumSp)}</div>
+              <div className="font-bold text-[#1D4ED8] mt-0.5">{formatRupiah(sumSp)}</div>
+            </div>
+          )}
+          {includeSpareSp && (
+            <div>
+              <div className="font-sans text-xs font-medium text-[#475569]">
+                Total Sisa SP ({spItems.length} SP)
+              </div>
+              <div
+                className={`font-bold mt-0.5 ${
+                  sumSpareSp < 0 ? 'text-[#E11D48]' : 'text-[#0F766E]'
+                }`}
+              >
+                {formatRupiah(sumSpareSp)}
+              </div>
             </div>
           )}
           {includeActual && (
             <div>
               <div className="font-sans text-xs font-medium text-[#475569]">
-                Actual SP ({qtnItems.length})
+                Total Aktual SP ({qtnItems.length})
               </div>
-              <div className="font-bold text-[#4F4E8C] mt-0.5">{formatRupiah(sumActual)}</div>
+              <div className="font-bold text-[#6D28D9] mt-0.5">{formatRupiah(sumActual)}</div>
             </div>
           )}
           {includeBph && (
-            <div>
-              <div className="font-sans text-xs font-medium text-[#475569]">
-                BPH ({bphItems.length})
+            <>
+              <div>
+                <div className="font-sans text-xs font-medium text-[#475569]">
+                  BPH Basic ({bphItems.length})
+                </div>
+                <div className="font-bold text-[#B45309] mt-0.5">{formatRupiah(sumBph)}</div>
               </div>
-              <div className="font-bold text-[#9A5B1E] mt-0.5">{formatRupiah(sumBph)}</div>
-            </div>
+              <div>
+                <div className="font-sans text-xs font-medium text-[#475569]">PPh</div>
+                <div className="font-bold text-[#92400E] mt-0.5">{formatRupiah(sumPph)}</div>
+              </div>
+              <div>
+                <div className="font-sans text-xs font-medium text-[#475569]">PPN 11%</div>
+                <div className="font-bold text-[#475569] mt-0.5">{formatRupiah(sumPpn)}</div>
+              </div>
+            </>
           )}
           {includeActual && includeBph && (
             <div className="ml-auto">
@@ -167,12 +207,12 @@ export function SummaryDetailDrawer({
 
         {/* Content */}
         <div className="flex-1 overflow-y-auto px-6 py-5 space-y-6">
-          {spItems.length > 0 && (
+          {includeSp && spItems.length > 0 && (
             <section className="space-y-2.5">
-              <h3 className="text-base font-bold text-[#172033]">
+              <h3 className="text-base font-bold text-[#1D4ED8]">
                 Daftar SP Budget ({spItems.length})
               </h3>
-              <div className="divide-y divide-[#E2E8F0] border border-[#C2D5EA] rounded-xl overflow-hidden">
+              <div className="divide-y divide-[#E2E8F0] border border-[#BFDBFE] rounded-xl overflow-hidden">
                 {spItems.map((sp) => {
                   const act = getSpActualAmount(sp, quotations);
                   const qInfo = resolveSpEffectiveQuarter(sp);
@@ -181,10 +221,10 @@ export function SummaryDetailDrawer({
                       key={sp.id}
                       type="button"
                       onClick={() => onOpenSpHistory(sp)}
-                      className="w-full p-4 text-left bg-white hover:bg-[#EBF2F9]/60 flex items-start justify-between gap-3 cursor-pointer"
+                      className="w-full p-4 text-left bg-white hover:bg-[#EFF6FF]/60 flex items-start justify-between gap-3 cursor-pointer"
                     >
                       <div className="min-w-0">
-                        <div className="font-mono text-xs text-[#2B5B8C] font-semibold">
+                        <div className="font-mono text-xs text-[#1D4ED8] font-semibold">
                           {sp.spNumber || 'SP'} · {qInfo.quarterLabel} · Tgl SP:{' '}
                           {formatShortDate(sp.transactionDate)}
                         </div>
@@ -204,8 +244,58 @@ export function SummaryDetailDrawer({
                       </div>
                       <div className="text-right font-mono text-sm tabular-nums shrink-0">
                         <div className="font-bold text-[#172033]">{formatRupiah(sp.spAmount)}</div>
-                        <div className="text-xs text-[#4F4E8C] mt-0.5">
-                          Actual: {formatRupiah(act)}
+                        {scope === 'ALL' && (
+                          <div className="text-xs text-[#6D28D9] mt-0.5">
+                            Actual: {formatRupiah(act)}
+                          </div>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
+          {includeSpareSp && spItems.length > 0 && (
+            <section className="space-y-2.5">
+              <h3 className="text-base font-bold text-[#0F766E]">
+                Rincian Sisa SP per Activity ({spItems.length})
+              </h3>
+              <div className="divide-y divide-[#E2E8F0] border border-[#99F6E4] rounded-xl overflow-hidden">
+                {spItems.map((sp) => {
+                  const act = getSpActualAmount(sp, quotations);
+                  const spare = sp.spAmount - act;
+                  const qInfo = resolveSpEffectiveQuarter(sp);
+                  return (
+                    <button
+                      key={sp.id}
+                      type="button"
+                      onClick={() => onOpenSpHistory(sp)}
+                      className="w-full p-4 text-left bg-white hover:bg-[#ECFDF5]/60 flex items-start justify-between gap-3 cursor-pointer"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-mono text-xs text-[#0F766E] font-semibold">
+                          {sp.spNumber || 'SP'} · {qInfo.quarterLabel} · Tgl SP:{' '}
+                          {formatShortDate(sp.transactionDate)}
+                        </div>
+                        <div className="text-[15px] font-bold text-[#172033] mt-0.5">
+                          {sp.activityName}
+                        </div>
+                        <div className="text-xs text-[#475569] mt-1 font-mono tabular-nums">
+                          SP {formatRupiah(sp.spAmount)} − Aktual {formatRupiah(act)}
+                        </div>
+                      </div>
+                      <div className="text-right font-mono tabular-nums shrink-0">
+                        <div className="text-[11px] font-sans font-bold uppercase text-[#64748B]">
+                          {spare < 0 ? 'Over SP' : 'Sisa SP'}
+                        </div>
+                        <div
+                          className={`text-sm font-extrabold mt-0.5 ${
+                            spare < 0 ? 'text-[#E11D48]' : 'text-[#0F766E]'
+                          }`}
+                        >
+                          {formatRupiah(spare)}
                         </div>
                       </div>
                     </button>

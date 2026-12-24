@@ -18,6 +18,7 @@ import {
   STATUS_LABELS,
 } from '../types/budget';
 import {
+  buildBphTaxBreakdown,
   formatPphRate,
   formatRupiah,
   formatRupiahCompact,
@@ -25,6 +26,7 @@ import {
   getEffectiveBphItems,
   getPanasonicQuarter,
   parseIsoDate,
+  type QuarterKey,
 } from '../utils/budgetMath';
 
 interface BphViewProps {
@@ -53,6 +55,7 @@ export function BphView({
   onDelete,
 }: BphViewProps) {
   const [search, setSearch] = useState('');
+  const [quarterFilter, setQuarterFilter] = useState<'ALL' | QuarterKey>('ALL');
   const [rateFilter, setRateFilter] = useState<'ALL' | '5' | '2' | '2.5'>('ALL');
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -66,10 +69,20 @@ export function BphView({
     });
   };
 
+  const bphTax = useMemo(
+    () => buildBphTaxBreakdown(entries, bphItems, summary.fiscalYear, quarterFilter),
+    [entries, bphItems, summary.fiscalYear, quarterFilter]
+  );
+
   const bphProcesses = useMemo(() => {
     const q = search.trim().toLowerCase();
     return entries
       .filter((e) => e.entryType === 'BPH' && e.fiscalYear === summary.fiscalYear)
+      .filter((entry) => {
+        if (quarterFilter === 'ALL') return true;
+        const { month } = parseIsoDate(entry.transactionDate);
+        return `Q${getPanasonicQuarter(month)}` === quarterFilter;
+      })
       .map((entry) => {
         const items = getEffectiveBphItems(entry, bphItems);
         return { entry, items };
@@ -94,7 +107,7 @@ export function BphView({
         );
       })
       .sort((a, b) => b.entry.transactionDate.localeCompare(a.entry.transactionDate));
-  }, [entries, bphItems, summary.fiscalYear, rateFilter, search]);
+  }, [entries, bphItems, summary.fiscalYear, quarterFilter, rateFilter, search]);
 
   const totals = useMemo(() => {
     return bphProcesses.reduce(
@@ -125,11 +138,63 @@ export function BphView({
     );
   }, [bphProcesses, rateFilter]);
 
+  const quarterCards: {
+    key: QuarterKey;
+    range: string;
+    bg: string;
+    activeBorder: string;
+    accent: string;
+  }[] = [
+    { key: 'Q1', range: 'Apr–Jun', bg: 'bg-[#ECFDF5]/80', activeBorder: 'border-[#0D9488] ring-2 ring-[#0D9488]/20', accent: 'text-[#0F766E]' },
+    { key: 'Q2', range: 'Jul–Sep', bg: 'bg-[#EFF6FF]/80', activeBorder: 'border-[#2563EB] ring-2 ring-[#2563EB]/20', accent: 'text-[#1D4ED8]' },
+    { key: 'Q3', range: 'Okt–Des', bg: 'bg-[#F5F3FF]/80', activeBorder: 'border-[#7C3AED] ring-2 ring-[#7C3AED]/20', accent: 'text-[#6D28D9]' },
+    { key: 'Q4', range: 'Jan–Mar', bg: 'bg-[#FFFBEB]/80', activeBorder: 'border-[#D97706] ring-2 ring-[#D97706]/20', accent: 'text-[#B45309]' },
+  ];
+
   return (
-    <div className="space-y-3">
-      {/* Compact PPh Rate Summary Filter Strip */}
+    <div className="space-y-3.5">
+      {/* Per-Quarter BPH Summary Cards (Click to Filter by Quarter) */}
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
+        {quarterCards.map((qc) => {
+          const qData = bphTax.byQuarter[qc.key];
+          const active = quarterFilter === qc.key;
+          return (
+            <button
+              key={qc.key}
+              type="button"
+              onClick={() => setQuarterFilter((prev) => (prev === qc.key ? 'ALL' : qc.key))}
+              className={`text-left rounded-xl border p-3.5 transition-all cursor-pointer ${qc.bg} ${
+                active ? qc.activeBorder : 'border-[#DCE3EC] hover:border-[#94A3B8]'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className={`text-sm font-extrabold ${qc.accent}`}>
+                  {qc.key}{' '}
+                  <span className="text-xs font-semibold text-[#64748B]">({qc.range})</span>
+                </span>
+                <span className="text-xs font-bold text-[#475569] tabular-nums">
+                  {qData.bphCount} proses
+                </span>
+              </div>
+              <div className="mt-1.5 font-display text-lg font-extrabold text-[#0F172A] tabular-nums">
+                {formatRupiahCompact(qData.totalBasic)}
+              </div>
+              <div className="mt-1 flex items-center justify-between gap-2 text-xs tabular-nums">
+                <span className="font-bold text-[#B45309]">
+                  PPh {formatRupiahCompact(qData.totalPph)}
+                </span>
+                <span className="text-[#475569]">
+                  PPN {formatRupiahCompact(qData.totalPpn)}
+                </span>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Compact PPh Rate Summary Filter Strip (Dynamically Synced to Quarter / Yearly) */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-        {summary.pphBreakdown.map((row) => {
+        {bphTax.pphBreakdown.map((row) => {
           const active = rateFilter === String(row.rate);
           return (
             <button
@@ -142,29 +207,93 @@ export function BphView({
               }
               className={`text-left bg-white border rounded-xl p-3 transition-colors cursor-pointer ${
                 active
-                  ? 'border-[#9A5B1E] bg-[#FEF4E8]/55 ring-1 ring-[#9A5B1E]/25'
-                  : 'border-[#DCE3EC] hover:border-[#F0D2AE]'
+                  ? 'border-[#D97706] bg-[#FFFBEB] ring-1 ring-[#D97706]/25'
+                  : 'border-[#DCE3EC] hover:border-[#FDE68A]'
               }`}
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-bold text-[#9A5B1E]">{row.label}</span>
-                <span className="text-[11px] font-semibold text-[#64748B] tabular-nums">
+                <span className="text-xs font-extrabold text-[#B45309]">
+                  {row.label} · {quarterFilter === 'ALL' ? `FY${summary.fiscalYear}` : quarterFilter}
+                </span>
+                <span className="text-xs font-semibold text-[#64748B] tabular-nums">
                   {row.entryCount} item
                 </span>
               </div>
-              <div className="text-[13px] font-bold text-[#172033] mt-0.5">{row.description}</div>
+              <div className="text-[13.5px] font-bold text-[#0F172A] mt-0.5">{row.description}</div>
               <div className="mt-1.5 flex items-center justify-between text-xs tabular-nums">
                 <span className="text-[#475569]">Basic {formatRupiahCompact(row.netAmount)}</span>
-                <span className="font-bold text-[#9A5B1E]">PPh {formatRupiahCompact(row.pphAmount)}</span>
+                <span className="font-bold text-[#B45309]">PPh {formatRupiahCompact(row.pphAmount)}</span>
               </div>
             </button>
           );
         })}
       </div>
 
-      {/* Compact Toolbar */}
-      <div className="bg-white border border-[#DCE3EC] rounded-xl p-2.5 flex flex-col lg:flex-row lg:items-center gap-2.5">
-        <div className="relative flex-1 min-w-0">
+      {/* Compact Toolbar — Zero Dropdowns */}
+      <div className="bg-white border border-[#DCE3EC] rounded-xl p-2.5 flex flex-wrap items-center gap-2">
+        {/* Quarter Filter Buttons */}
+        <div
+          className="inline-flex items-center p-0.5 bg-[#F1F5F9] rounded-lg shrink-0"
+          role="group"
+          aria-label="Filter Quarter BPH"
+        >
+          {(['ALL', 'Q1', 'Q2', 'Q3', 'Q4'] as const).map((q) => {
+            const active = quarterFilter === q;
+            const activeCls =
+              q === 'Q1'
+                ? 'bg-[#0D9488] text-white'
+                : q === 'Q2'
+                  ? 'bg-[#2563EB] text-white'
+                  : q === 'Q3'
+                    ? 'bg-[#7C3AED] text-white'
+                    : q === 'Q4'
+                      ? 'bg-[#D97706] text-white'
+                      : 'bg-[#0F172A] text-white';
+            return (
+              <button
+                key={q}
+                type="button"
+                onClick={() => setQuarterFilter(q)}
+                className={`px-2.5 py-1 text-xs font-bold rounded-md cursor-pointer whitespace-nowrap transition-colors ${
+                  active ? `${activeCls} shadow-xs` : 'text-[#475569] hover:text-[#0F172A]'
+                }`}
+              >
+                {q === 'ALL' ? 'Semua FY' : q}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* PPh Rate Buttons */}
+        <div
+          className="inline-flex items-center p-0.5 bg-[#F1F5F9] rounded-lg shrink-0"
+          role="group"
+          aria-label="Filter tarif PPh"
+        >
+          {(
+            [
+              { id: 'ALL', label: 'Semua PPh' },
+              { id: '5', label: '5%' },
+              { id: '2', label: '2%' },
+              { id: '2.5', label: '2,5%' },
+            ] as const
+          ).map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => setRateFilter(opt.id)}
+              className={`px-2.5 py-1 text-xs font-bold rounded-md cursor-pointer whitespace-nowrap ${
+                rateFilter === opt.id
+                  ? 'bg-white text-[#B45309] shadow-xs'
+                  : 'text-[#475569] hover:text-[#0F172A]'
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="relative flex-1 min-w-[200px]">
           <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
@@ -172,60 +301,30 @@ export function BphView({
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Cari event BPH, penerima, KTP/NPWP, atau produk..."
             aria-label="Cari transaksi BPH"
-            className="w-full h-8 pl-8 pr-3 text-xs bg-white border border-[#CBD5E1] rounded-lg text-[#172033] focus:outline-none focus:border-[#9A5B1E]"
+            className="w-full h-8 pl-8 pr-3 text-xs bg-white border border-[#CBD5E1] rounded-lg text-[#0F172A] focus:outline-none focus:border-[#D97706]"
           />
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <div
-            className="inline-flex items-center p-0.5 bg-[#F1F5F9] rounded-lg"
-            role="group"
-            aria-label="Filter tarif PPh"
-          >
-            {(
-              [
-                { id: 'ALL', label: 'Semua' },
-                { id: '5', label: '5%' },
-                { id: '2', label: '2%' },
-                { id: '2.5', label: '2,5%' },
-              ] as const
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => setRateFilter(opt.id)}
-                className={`px-2.5 py-1 text-xs font-semibold rounded-md cursor-pointer whitespace-nowrap ${
-                  rateFilter === opt.id
-                    ? 'bg-white text-[#9A5B1E] shadow-xs'
-                    : 'text-[#475569] hover:text-[#172033]'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
+        {!readOnly && (
+          <div className="flex items-center gap-1.5 shrink-0 ml-auto">
+            <button
+              type="button"
+              onClick={onOpenUploadBph}
+              className="inline-flex items-center gap-1.5 h-8 px-2.5 text-xs font-bold text-[#B45309] bg-[#FFFBEB] border border-[#FDE68A] hover:bg-[#FEF3C7] rounded-lg cursor-pointer whitespace-nowrap"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              Excel BPH
+            </button>
+            <button
+              type="button"
+              onClick={onOpenAddBph}
+              className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-bold text-white bg-[#D97706] hover:bg-[#B45309] rounded-lg cursor-pointer whitespace-nowrap"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Tambah BPH
+            </button>
           </div>
-
-          {!readOnly && (
-            <>
-              <button
-                type="button"
-                onClick={onOpenUploadBph}
-                className="inline-flex items-center gap-1.5 h-8 px-2.5 text-xs font-semibold text-[#9A5B1E] bg-[#FEF4E8] border border-[#F0D2AE] hover:bg-[#FCE8D0] rounded-lg cursor-pointer whitespace-nowrap"
-              >
-                <Upload className="w-3.5 h-3.5" />
-                Excel BPH
-              </button>
-              <button
-                type="button"
-                onClick={onOpenAddBph}
-                className="inline-flex items-center gap-1.5 h-8 px-3 text-xs font-semibold text-white bg-[#9A5B1E] hover:bg-[#7F4A17] rounded-lg cursor-pointer whitespace-nowrap"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Tambah BPH
-              </button>
-            </>
-          )}
-        </div>
+        )}
       </div>
 
       {/* Multi-Item BPH Process List (Click Row to Expand Recipients & Products) */}

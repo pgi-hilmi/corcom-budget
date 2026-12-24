@@ -33,8 +33,16 @@ interface StoredAdminCredential {
   createdAt: string;
 }
 
+export interface VisitPageEvent {
+  view: string;
+  label: string;
+  openedAt: string;
+}
+
 export interface VisitLogRecord {
   id: string;
+  visitorKey: string;
+  visitCount: number;
   visitedAt: string;
   updatedAt: string;
   role: 'NON_ADMIN' | 'ADMIN';
@@ -53,6 +61,7 @@ export interface VisitLogRecord {
   longitude: number | null;
   accuracyMeters: number | null;
   pagePath: string;
+  pagesViewed: VisitPageEvent[];
 }
 
 interface StoredVisitRecord extends VisitLogRecord {
@@ -148,7 +157,25 @@ function loadVisits(): StoredVisitRecord[] {
     const raw = fs.readFileSync(filePath, 'utf8');
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed.slice(0, MAX_STORED_VISITS) as StoredVisitRecord[];
+    return parsed.slice(0, MAX_STORED_VISITS).map((item: Partial<StoredVisitRecord>) => {
+      const visitedAt = typeof item.visitedAt === 'string' ? item.visitedAt : new Date().toISOString();
+      const pagesViewed: VisitPageEvent[] = Array.isArray(item.pagesViewed) && item.pagesViewed.length > 0
+        ? item.pagesViewed
+            .filter((p) => p && typeof p.view === 'string' && typeof p.label === 'string')
+            .slice(0, 40)
+            .map((p) => ({
+              view: cleanText(p.view, 40, 'overview'),
+              label: cleanText(p.label, 80, 'Ringkasan'),
+              openedAt: typeof p.openedAt === 'string' ? p.openedAt : visitedAt,
+            }))
+        : [{ view: 'overview', label: 'Ringkasan', openedAt: visitedAt }];
+      return {
+        ...(item as StoredVisitRecord),
+        visitorKey: typeof item.visitorKey === 'string' && item.visitorKey ? item.visitorKey : (item.id || 'legacy'),
+        visitCount: typeof item.visitCount === 'number' && item.visitCount > 0 ? Math.floor(item.visitCount) : 1,
+        pagesViewed,
+      };
+    });
   } catch {
     return [];
   }
@@ -447,7 +474,7 @@ async function startServer() {
     }
 
     const username = cleanText(req.body?.username, 64);
-    const password = typeof req.body?.password === 'string' ? req.body.password : '';
+    const password = typeof req.body?.password === 'string' ? req.body.password.trim() : '';
     if (!username || !password) {
       res.status(400).json({ error: 'Username dan password wajib diisi.' });
       return;
@@ -526,6 +553,19 @@ async function startServer() {
     const language = cleanText(req.body?.language, 24, 'id-ID');
     const pagePath = cleanText(req.body?.pagePath, 120, '/');
 
+    const rawVisitorKey = cleanText(req.body?.visitorKey, 64);
+    const visitorKey = /^[a-zA-Z0-9_-]{4,64}$/.test(rawVisitorKey)
+      ? rawVisitorKey
+      : `anon-${crypto.randomBytes(6).toString('hex')}`;
+    const prevMaxCount = visitStore.reduce((max, rec) => {
+      if (rec.visitorKey !== visitorKey) return max;
+      return Math.max(max, rec.visitCount || 1);
+    }, 0);
+    const visitCount = prevMaxCount + 1;
+
+    const initialView = cleanText(req.body?.initialView, 40, 'overview');
+    const initialLabel = cleanText(req.body?.initialLabel, 80, 'Ringkasan');
+
     const id = `vis-${crypto.randomBytes(6).toString('hex')}`;
     const visitToken = crypto.randomBytes(18).toString('hex');
     const visitTokenHash = crypto.createHash('sha256').update(visitToken).digest('hex');
@@ -533,6 +573,8 @@ async function startServer() {
 
     const record: StoredVisitRecord = {
       id,
+      visitorKey,
+      visitCount,
       visitedAt: nowIso,
       updatedAt: nowIso,
       role: session ? 'ADMIN' : 'NON_ADMIN',
@@ -551,6 +593,7 @@ async function startServer() {
       longitude: null,
       accuracyMeters: null,
       pagePath,
+      pagesViewed: [{ view: initialView, label: initialLabel, openedAt: nowIso }],
       visitTokenHash,
     };
 
@@ -560,10 +603,11 @@ async function startServer() {
     res.status(201).json({
       visitId: id,
       visitToken,
+      visitCount,
     });
   });
 
-  // 7. Update visitor record with explicit opt-in location or role upgrade (protected by visitToken)
+  // 7. Update visitor record with explicit opt-in location, role upgrade, or page activity (protected by visitToken)
   app.patch('/api/visits/:id', (req, res) => {
     const visitId = cleanText(req.params.id, 64);
     const visitToken = cleanText(req.body?.visitToken, 128);
@@ -616,6 +660,28 @@ async function startServer() {
     const nextRegion =
       cleanText(req.body?.regionLabel, 120) || existing.regionLabel;
 
+    const nowIso = new Date().toISOString();
+    let nextPages = Array.isArray(existing.pagesViewed) ? [...existing.pagesViewed] : [];
+    const rawPageEvent = req.body?.pageEvent;
+    if (rawPageEvent && typeof rawPageEvent === 'object') {
+      const view = cleanText((rawPageEvent as { view?: unknown }).view, 40);
+      const label = cleanText((rawPageEvent as { label?: unknown }).label, 80);
+      if (view && label) {
+        const last = nextPages[nextPages.length - 1];
+        const isDuplicateImmediate =
+          last &&
+          last.view === view &&
+          last.label === label &&
+          Date.now() - new Date(last.openedAt).getTime() < 2000;
+        if (!isDuplicateImmediate) {
+          nextPages.push({ view, label, openedAt: nowIso });
+          if (nextPages.length > 40) {
+            nextPages = nextPages.slice(-40);
+          }
+        }
+      }
+    }
+
     visitStore[idx] = {
       ...existing,
       role: session ? 'ADMIN' : existing.role,
@@ -625,7 +691,8 @@ async function startServer() {
       longitude: lng,
       accuracyMeters: acc,
       regionLabel: nextRegion,
-      updatedAt: new Date().toISOString(),
+      pagesViewed: nextPages,
+      updatedAt: nowIso,
     };
     persistVisits();
 
@@ -664,7 +731,7 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`PGI Budget Monitor server running on http://0.0.0.0:${PORT}`);
+    console.log(`Corcom Budget Monitor server running on http://0.0.0.0:${PORT}`);
   });
 }
 

@@ -5,6 +5,7 @@ import {
   applyBudgetSourceAdjustment,
   applyQuotationRevision,
   buildBphLineItemFromInput,
+  buildBphTaxBreakdown,
   buildBudgetEntryFromInput,
   buildBudgetSourceFromInput,
   buildCategoryQuarterUtilization,
@@ -1829,6 +1830,55 @@ test('Unified 1-file 4-sheet Excel workbook round-trips untouched with 0 phantom
   assert.equal(newBph?.action, 'CREATE');
   assert.equal(newBph?.pphRate, 2);
 });
+
+test('buildBphTaxBreakdown aggregates Yearly and per-Quarter (Q1–Q4) PPh/PPN breakdowns consistently', () => {
+  const { budgets, quotations, bphItems } = createSeedData('u-bph-q');
+  const summary = buildFiscalYearSummary(budgets, quotations, 2026, bphItems);
+
+  const yearly = buildBphTaxBreakdown(budgets, bphItems, 2026, 'ALL');
+  assert.equal(yearly.totalBasic, summary.totalBphActual);
+  assert.equal(yearly.totalPph, summary.totalBphPph);
+  assert.equal(yearly.totalPpn, summary.totalBphPpn);
+  assert.equal(yearly.bphCount, summary.bphCount);
+
+  const q1 = buildBphTaxBreakdown(budgets, bphItems, 2026, 'Q1');
+  const q2 = buildBphTaxBreakdown(budgets, bphItems, 2026, 'Q2');
+  const q3 = buildBphTaxBreakdown(budgets, bphItems, 2026, 'Q3');
+  const q4 = buildBphTaxBreakdown(budgets, bphItems, 2026, 'Q4');
+
+  assert.equal(
+    q1.totalBasic + q2.totalBasic + q3.totalBasic + q4.totalBasic,
+    yearly.totalBasic,
+    'Sum of Q1–Q4 BPH Basic must equal Yearly BPH Basic'
+  );
+  assert.equal(
+    q1.totalPph + q2.totalPph + q3.totalPph + q4.totalPph,
+    yearly.totalPph,
+    'Sum of Q1–Q4 BPH PPh must equal Yearly BPH PPh'
+  );
+  assert.equal(
+    q1.totalPpn + q2.totalPpn + q3.totalPpn + q4.totalPpn,
+    yearly.totalPpn,
+    'Sum of Q1–Q4 BPH PPN must equal Yearly BPH PPN'
+  );
+
+  // Per-rate PPh sums across quarters must match yearly breakdown per rate
+  for (const rate of [5, 2, 2.5] as const) {
+    const yRow = yearly.pphBreakdown.find((r) => r.rate === rate)!;
+    const sumQ = [q1, q2, q3, q4].reduce(
+      (s, q) => s + (q.pphBreakdown.find((r) => r.rate === rate)?.pphAmount ?? 0),
+      0
+    );
+    assert.equal(sumQ, yRow.pphAmount, `Rate ${rate}% quarterly sum must match yearly`);
+  }
+
+  // byQuarter map inside yearly must match individual quarter calls
+  assert.equal(yearly.byQuarter.Q1.totalBasic, q1.totalBasic);
+  assert.equal(yearly.byQuarter.Q2.totalBasic, q2.totalBasic);
+  assert.equal(yearly.byQuarter.Q3.totalBasic, q3.totalBasic);
+  assert.equal(yearly.byQuarter.Q4.totalBasic, q4.totalBasic);
+});
+
 
 
 

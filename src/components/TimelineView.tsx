@@ -168,25 +168,25 @@ export function TimelineView({
           </div>
         </div>
 
-        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 pt-1">
-          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filter status budget period">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5 pt-1">
+          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter status budget period">
             {(
               [
-                { id: 'ALL', label: `Semua (${enriched.length})`, activeCls: 'bg-[#2B5B8C] text-white border-[#2B5B8C]' },
-                { id: 'EXPIRED', label: `Expired (${expiredCount})`, activeCls: 'bg-[#B83B4A] text-white border-[#B83B4A]' },
-                { id: 'EXPIRING_SOON', label: `Mau Expired (${expiringCount})`, activeCls: 'bg-[#9A5B1E] text-white border-[#9A5B1E]' },
-                { id: 'ON_GOING', label: `On Going (${onGoingCount})`, activeCls: 'bg-[#1F6E5C] text-white border-[#1F6E5C]' },
-                { id: 'OVER_BUDGET', label: `Over Budget (${overBudgetCount})`, activeCls: 'bg-[#B83B4A] text-white border-[#B83B4A]' },
+                { id: 'ALL', label: `Semua (${enriched.length})`, activeCls: 'bg-[#2563EB] text-white border-[#2563EB]' },
+                { id: 'EXPIRED', label: `Expired (${expiredCount})`, activeCls: 'bg-[#E11D48] text-white border-[#E11D48]' },
+                { id: 'EXPIRING_SOON', label: `Mau Expired (${expiringCount})`, activeCls: 'bg-[#D97706] text-white border-[#D97706]' },
+                { id: 'ON_GOING', label: `On Going (${onGoingCount})`, activeCls: 'bg-[#0D9488] text-white border-[#0D9488]' },
+                { id: 'OVER_BUDGET', label: `Over Budget (${overBudgetCount})`, activeCls: 'bg-[#BE123C] text-white border-[#BE123C]' },
               ] as const
             ).map((opt) => (
               <button
                 key={opt.id}
                 type="button"
                 onClick={() => setFilter(opt.id)}
-                className={`px-3.5 py-2 text-xs sm:text-sm font-semibold rounded-xl border transition-colors cursor-pointer whitespace-nowrap ${
+                className={`px-3 py-1.5 text-xs font-bold rounded-xl border transition-colors cursor-pointer whitespace-nowrap ${
                   filter === opt.id
                     ? opt.activeCls
-                    : 'bg-white text-[#334155] border-[#CBD5E1] hover:bg-[#F4F6FA]'
+                    : 'bg-white text-[#334155] border-[#CBD5E1] hover:bg-[#F8FAFC]'
                 }`}
               >
                 {opt.label}
@@ -194,20 +194,34 @@ export function TimelineView({
             ))}
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <label htmlFor="timeline-sort" className="text-xs font-semibold text-[#475569] whitespace-nowrap">
-              Urutkan:
-            </label>
-            <select
-              id="timeline-sort"
-              value={sortMode}
-              onChange={(e) => setSortMode(e.target.value as SortMode)}
-              className="text-sm font-medium border border-[#CBD5E1] rounded-xl px-3 py-2 bg-white text-[#172033] focus:outline-none focus:border-[#2B5B8C] cursor-pointer"
+          <div className="flex items-center gap-1.5 shrink-0">
+            <span className="text-xs font-bold text-[#64748B] whitespace-nowrap">Urutkan:</span>
+            <div
+              className="inline-flex items-center p-0.5 bg-[#F1F5F9] rounded-lg"
+              role="group"
+              aria-label="Urutkan timeline"
             >
-              <option value="WARNING">Prioritas Warning</option>
-              <option value="DEADLINE">Batas Akhir Terdekat</option>
-              <option value="START">Tanggal Mulai</option>
-            </select>
+              {(
+                [
+                  { id: 'WARNING', label: 'Warning' },
+                  { id: 'DEADLINE', label: 'Deadline' },
+                  { id: 'START', label: 'Mulai' },
+                ] as const
+              ).map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => setSortMode(s.id)}
+                  className={`px-2.5 py-1 text-xs font-bold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                    sortMode === s.id
+                      ? 'bg-[#0F172A] text-white shadow-xs'
+                      : 'text-[#475569] hover:text-[#0F172A]'
+                  }`}
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
       </div>
@@ -227,11 +241,11 @@ export function TimelineView({
                   SP &amp; Budget Period
                 </div>
                 <div className="col-span-8 flex flex-col">
-                  <div className="grid grid-cols-4 border-b border-[#DCE3EC] text-xs font-bold text-[#2B5B8C]">
-                    <div className="py-1.5 text-center border-r border-[#DCE3EC]">Q1 (Apr–Jun)</div>
-                    <div className="py-1.5 text-center border-r border-[#DCE3EC]">Q2 (Jul–Sep)</div>
-                    <div className="py-1.5 text-center border-r border-[#DCE3EC]">Q3 (Okt–Des)</div>
-                    <div className="py-1.5 text-center">Q4 (Jan–Mar)</div>
+                  <div className="grid grid-cols-4 border-b border-[#DCE3EC] text-xs font-extrabold">
+                    <div className="py-1.5 text-center border-r border-[#DCE3EC] bg-[#ECFDF5] text-[#0F766E]">Q1 (Apr–Jun)</div>
+                    <div className="py-1.5 text-center border-r border-[#DCE3EC] bg-[#EFF6FF] text-[#1D4ED8]">Q2 (Jul–Sep)</div>
+                    <div className="py-1.5 text-center border-r border-[#DCE3EC] bg-[#F5F3FF] text-[#6D28D9]">Q3 (Okt–Des)</div>
+                    <div className="py-1.5 text-center bg-[#FFFBEB] text-[#B45309]">Q4 (Jan–Mar)</div>
                   </div>
                   <div className="grid grid-cols-12 text-xs text-[#475569] font-medium">
                     {summary.months.map((m, idx) => (
@@ -283,7 +297,7 @@ export function TimelineView({
                       className="w-full grid grid-cols-12 text-left hover:bg-[#F4F6FA] transition-colors cursor-pointer"
                     >
                       {/* SP Meta Column */}
-                      <div className="col-span-4 px-5 py-4 border-r border-[#E2E8F0] min-w-0">
+                      <div className="col-span-4 px-4 py-3 border-r border-[#E2E8F0] min-w-0">
                         <div className="flex items-center justify-between gap-2">
                           <span className="font-mono text-xs font-bold text-[#2B5B8C]">
                             {sp.spNumber || 'SP'} · {qInfo.quarterLabel}
@@ -339,7 +353,7 @@ export function TimelineView({
                       </div>
 
                       {/* Gantt Track Column */}
-                      <div className="col-span-8 relative flex items-center px-0 py-4">
+                      <div className="col-span-8 relative flex items-center px-0 py-3">
                         <div className="absolute inset-0 grid grid-cols-12 pointer-events-none">
                           {summary.months.map((m, idx) => (
                             <div

@@ -111,12 +111,29 @@ import { createSeedData } from './utils/seedData';
 
 const VIEW_TITLES: Record<AppView, string> = {
   overview: 'Ringkasan Fiscal Year',
-  workspace: 'Budget Approval · SP · Actual',
+  workspace: 'SP Activity Details',
   bph: 'BPH / PPh',
-  schedule: 'Bulanan & Timeline',
+  schedule: 'SP Monitoring',
   revisions: 'Riwayat Perubahan',
   admin: 'Panel Admin & Pengunjung',
 };
+
+const VISITOR_KEY_STORAGE = 'corcom-visitor-id';
+
+function getOrCreateVisitorKey(): string {
+  try {
+    const existing = window.localStorage.getItem(VISITOR_KEY_STORAGE);
+    if (existing && /^[a-zA-Z0-9_-]{4,64}$/.test(existing)) return existing;
+    const generated =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? `v-${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`
+        : `v-${Math.random().toString(36).slice(2, 14)}${Date.now().toString(36)}`;
+    window.localStorage.setItem(VISITOR_KEY_STORAGE, generated);
+    return generated;
+  } catch {
+    return `v-${Date.now().toString(36)}`;
+  }
+}
 
 interface ToastState {
   type: 'success' | 'error';
@@ -163,6 +180,8 @@ function BudgetMonitorApp() {
   const [showAdminLoginModal, setShowAdminLoginModal] = useState(false);
   const visitInfoRef = useRef<{ visitId: string; visitToken: string } | null>(null);
   const visitLoggedRef = useRef(false);
+  const pendingPageEventsRef = useRef<Array<{ view: string; label: string }>>([]);
+  const hasTrackedFirstViewRef = useRef(false);
   const [locationOptInState, setLocationOptInState] = useState<
     'idle' | 'requesting' | 'granted' | 'denied' | 'dismissed'
   >('idle');
@@ -213,7 +232,30 @@ function BudgetMonitorApp() {
     testFirestoreConnection();
   }, []);
 
-  // Log standard visit metadata once per page load (device type, brand/model, OS, browser, timezone region)
+  const sendPageEvent = (view: string, label: string, tokenOverride?: string) => {
+    const info = visitInfoRef.current;
+    if (!info) {
+      pendingPageEventsRef.current.push({ view, label });
+      if (pendingPageEventsRef.current.length > 15) {
+        pendingPageEventsRef.current = pendingPageEventsRef.current.slice(-15);
+      }
+      return;
+    }
+    const bearer = tokenOverride || adminSession?.token;
+    void fetch(`/api/visits/${encodeURIComponent(info.visitId)}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}),
+      },
+      body: JSON.stringify({
+        visitToken: info.visitToken,
+        pageEvent: { view, label },
+      }),
+    }).catch(() => {});
+  };
+
+  // Log standard visit metadata once per page load (device type, brand/model, OS, browser, timezone region, visit count)
   useEffect(() => {
     if (visitLoggedRef.current) return;
     visitLoggedRef.current = true;
@@ -222,11 +264,15 @@ function BudgetMonitorApp() {
     (async () => {
       try {
         const meta = await collectClientDeviceMetadata();
+        const visitorKey = getOrCreateVisitorKey();
         const res = await fetch('/api/visits', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             ...meta,
+            visitorKey,
+            initialView: 'overview',
+            initialLabel: 'Ringkasan',
             pagePath: window.location.pathname || '/',
           }),
         });
@@ -234,6 +280,18 @@ function BudgetMonitorApp() {
         const data = (await res.json()) as { visitId?: string; visitToken?: string };
         if (data.visitId && data.visitToken) {
           visitInfoRef.current = { visitId: data.visitId, visitToken: data.visitToken };
+          // Flush any navigation events that occurred before POST /api/visits completed
+          const queued = pendingPageEventsRef.current.splice(0);
+          for (const ev of queued) {
+            await fetch(`/api/visits/${encodeURIComponent(data.visitId)}`, {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                visitToken: data.visitToken,
+                pageEvent: ev,
+              }),
+            }).catch(() => {});
+          }
         }
       } catch {
         // Non-blocking visitor telemetry failure
@@ -244,6 +302,24 @@ function BudgetMonitorApp() {
       cancelled = true;
     };
   }, []);
+
+  // Track which tabs/pages the visitor opens during this session & close any open drilldown drawer
+  useEffect(() => {
+    setDrilldown(null);
+    if (!hasTrackedFirstViewRef.current) {
+      hasTrackedFirstViewRef.current = true;
+      return;
+    }
+    const labelMap: Record<AppView, string> = {
+      overview: 'Ringkasan',
+      workspace: 'SP Activity Details',
+      bph: 'BPH / PPh',
+      schedule: 'SP Monitoring',
+      revisions: 'Riwayat',
+      admin: 'Panel Admin',
+    };
+    sendPageEvent(activeView, labelMap[activeView]);
+  }, [activeView]);
 
   // Upgrade current visit record when user authenticates as Admin
   useEffect(() => {
@@ -1719,21 +1795,29 @@ function BudgetMonitorApp() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <select
+            <div
+              className="inline-flex items-center p-0.5 bg-[#F1F5F9] border border-[#DCE3EC] rounded-lg"
+              role="group"
               aria-label="Pilih Fiscal Year Panasonic"
-              value={fiscalYear}
-              onChange={(e) => {
-                setFiscalYear(Number(e.target.value));
-                setSpQuarterFilter('ALL');
-              }}
-              className="h-9 text-sm font-bold tabular-nums bg-[#F8FAFC] border border-[#CBD5E1] rounded-lg px-2.5 text-[#0F172A] focus:outline-none focus:border-[#2563EB] cursor-pointer"
             >
               {availableFYs.map((fy) => (
-                <option key={fy} value={fy}>
+                <button
+                  key={fy}
+                  type="button"
+                  onClick={() => {
+                    setFiscalYear(fy);
+                    setSpQuarterFilter('ALL');
+                  }}
+                  className={`h-8 px-2.5 text-xs font-extrabold tabular-nums rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                    fiscalYear === fy
+                      ? 'bg-[#0041C0] text-white shadow-xs'
+                      : 'text-[#475569] hover:text-[#0F172A]'
+                  }`}
+                >
                   FY{fy}
-                </option>
+                </button>
               ))}
-            </select>
+            </div>
 
             {isAdmin && (
               <button
@@ -1894,12 +1978,16 @@ function BudgetMonitorApp() {
               budgetSources={budgetSources}
               entries={budgets}
               quotations={quotations}
+              bphItems={bphItems}
               revisions={revisions}
               readOnly={readOnly}
               syncReminder={syncReminder}
               onDismissSyncReminder={() => updateSyncReminder(null)}
               onOpenUploadStep={(mode) => openUploadHub(mode)}
-              onOpenDrilldown={(payload) => setDrilldown(payload)}
+              onOpenDrilldown={(payload) => {
+                setDrilldown(payload);
+                sendPageEvent('drilldown', `Detail: ${payload.title}`);
+              }}
               onJumpToWorkspace={(mode = 'hierarchy', quarter = 'ALL') => {
                 setWorkspaceMode(mode);
                 setSpQuarterFilter(quarter);
