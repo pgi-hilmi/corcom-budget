@@ -1,0 +1,6 @@
+{
+  "name": "PGI Budget Monitor",
+  "description": "Template monitoring usage budget Panasonic Gobel Indonesia (SP SAP, Quotation, PO, E-Approval, dan BPH PPh) dengan sinkronisasi revisi otomatis, riwayat perubahan, ringkasan bulanan/mingguan/fiscal year (mulai April), dan ekspor Excel rapi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

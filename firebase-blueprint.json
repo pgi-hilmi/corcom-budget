@@ -1,0 +1,675 @@
+{
+  "entities": {
+    "BudgetEntry": {
+      "title": "BudgetEntry",
+      "description": "Induk anggaran SP (SAP) untuk perintilan Quotation/PO/E-Approval maupun entri terpisah BPH/Sponsor produk dengan PPh.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "entryType": {
+          "type": "string",
+          "enum": ["STANDARD", "BPH"]
+        },
+        "budgetSourceId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "sourceCategory": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "activityName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "vendor": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "transactionDate": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "minLength": 10,
+          "maxLength": 10
+        },
+        "budgetPeriodStart": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "minLength": 10,
+          "maxLength": 10
+        },
+        "budgetPeriodEnd": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "minLength": 10,
+          "maxLength": 10
+        },
+        "fiscalYear": {
+          "type": "integer"
+        },
+        "spNumber": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "spAmount": {
+          "type": "number"
+        },
+        "quotationNumber": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "quotationAmount": {
+          "type": "number"
+        },
+        "poNumber": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "poAmount": {
+          "type": "number"
+        },
+        "eApprovalNumber": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "eApprovalAmount": {
+          "type": "number"
+        },
+        "pphRate": {
+          "type": "number",
+          "enum": [0, 2, 2.5, 5],
+          "description": "5% = PPh hadiah perorang, 2% = PPh perusahaan, 2.5% = PPh perorang, 0 = SP."
+        },
+        "pphAmount": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["DRAFT", "QUOTATION", "PO_ISSUED", "E_APPROVAL", "PAID"]
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "revisionCount": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "entryType",
+        "activityName",
+        "category",
+        "vendor",
+        "transactionDate",
+        "budgetPeriodStart",
+        "budgetPeriodEnd",
+        "fiscalYear",
+        "spNumber",
+        "spAmount",
+        "quotationNumber",
+        "quotationAmount",
+        "poNumber",
+        "poAmount",
+        "eApprovalNumber",
+        "eApprovalAmount",
+        "pphRate",
+        "pphAmount",
+        "status",
+        "notes",
+        "revisionCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "QuotationItem": {
+      "title": "QuotationItem",
+      "description": "Perintilan realisasi Actual (Quotation = PO = E-Approval) yang terhubung ke satu SP induk.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "spId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fiscalYear": {
+          "type": "integer"
+        },
+        "activityName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "vendor": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "transactionDate": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "minLength": 10,
+          "maxLength": 10
+        },
+        "budgetPeriodStart": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "minLength": 10,
+          "maxLength": 10
+        },
+        "budgetPeriodEnd": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "minLength": 10,
+          "maxLength": 10
+        },
+        "quotationNumber": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "poNumber": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "eApprovalNumber": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "amount": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["DRAFT", "QUOTATION", "PO_ISSUED", "E_APPROVAL", "PAID"]
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "revisionCount": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "spId",
+        "fiscalYear",
+        "activityName",
+        "vendor",
+        "transactionDate",
+        "budgetPeriodStart",
+        "budgetPeriodEnd",
+        "quotationNumber",
+        "poNumber",
+        "eApprovalNumber",
+        "amount",
+        "status",
+        "notes",
+        "revisionCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BudgetRevision": {
+      "title": "BudgetRevision",
+      "description": "Riwayat perubahan immutable untuk SP, perintilan Quotation/PO/E-Approval, maupun BPH (baik manual maupun upload Excel).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "budgetId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "targetType": {
+          "type": "string",
+          "enum": ["SP", "QUOTATION", "BPH"]
+        },
+        "targetId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "source": {
+          "type": "string",
+          "enum": ["MANUAL", "EXCEL_UPLOAD"]
+        },
+        "revisionNumber": {
+          "type": "integer"
+        },
+        "changedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "syncSummary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "oldActivityName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "newActivityName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "oldVendor": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "newVendor": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "oldPeriodEnd": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "newPeriodEnd": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "oldSpAmount": {
+          "type": "number"
+        },
+        "newSpAmount": {
+          "type": "number"
+        },
+        "oldActualAmount": {
+          "type": "number"
+        },
+        "newActualAmount": {
+          "type": "number"
+        },
+        "oldPphRate": {
+          "type": "number",
+          "enum": [0, 2, 2.5, 5]
+        },
+        "newPphRate": {
+          "type": "number",
+          "enum": [0, 2, 2.5, 5]
+        },
+        "oldPphAmount": {
+          "type": "number"
+        },
+        "newPphAmount": {
+          "type": "number"
+        },
+        "oldStatus": {
+          "type": "string",
+          "enum": ["DRAFT", "QUOTATION", "PO_ISSUED", "E_APPROVAL", "PAID"]
+        },
+        "newStatus": {
+          "type": "string",
+          "enum": ["DRAFT", "QUOTATION", "PO_ISSUED", "E_APPROVAL", "PAID"]
+        },
+        "changedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "budgetId",
+        "targetType",
+        "targetId",
+        "source",
+        "revisionNumber",
+        "changedBy",
+        "reason",
+        "syncSummary",
+        "oldActivityName",
+        "newActivityName",
+        "oldVendor",
+        "newVendor",
+        "oldPeriodEnd",
+        "newPeriodEnd",
+        "oldSpAmount",
+        "newSpAmount",
+        "oldActualAmount",
+        "newActualAmount",
+        "oldPphRate",
+        "newPphRate",
+        "oldPphAmount",
+        "newPphAmount",
+        "oldStatus",
+        "newStatus",
+        "changedAt"
+      ]
+    },
+    "BudgetSource": {
+      "title": "BudgetSource",
+      "description": "Source Budget / Budget Approval (Branding atau Sponsorship) per kuartal sebagai induk dari SP dengan pelacakan First Plan vs Approved terkini.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "code": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "fiscalYear": {
+          "type": "integer"
+        },
+        "quarter": {
+          "type": "integer",
+          "enum": [1, 2, 3, 4]
+        },
+        "sourceCategory": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "activityName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "firstPlanAmount": {
+          "type": "number"
+        },
+        "currentAmount": {
+          "type": "number"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "revisionCount": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "code",
+        "fiscalYear",
+        "quarter",
+        "sourceCategory",
+        "activityName",
+        "firstPlanAmount",
+        "currentAmount",
+        "notes",
+        "revisionCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BudgetSourceMovement": {
+      "title": "BudgetSourceMovement",
+      "description": "Riwayat pergerakan immutable Source Budget (First Plan, Tambah, Kurangi, Pindah Keluar, Terima Pindahan).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sourceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fiscalYear": {
+          "type": "integer"
+        },
+        "movementType": {
+          "type": "string",
+          "enum": ["INITIAL", "TOP_UP", "TOP_DOWN", "TRANSFER_OUT", "TRANSFER_IN"]
+        },
+        "amount": {
+          "type": "number"
+        },
+        "oldAmount": {
+          "type": "number"
+        },
+        "newAmount": {
+          "type": "number"
+        },
+        "relatedSourceId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "relatedSourceName": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "changedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "source": {
+          "type": "string",
+          "enum": ["MANUAL", "EXCEL_UPLOAD"]
+        },
+        "revisionNumber": {
+          "type": "integer"
+        },
+        "changedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "sourceId",
+        "fiscalYear",
+        "movementType",
+        "amount",
+        "oldAmount",
+        "newAmount",
+        "relatedSourceId",
+        "relatedSourceName",
+        "reason",
+        "changedBy",
+        "source",
+        "revisionNumber",
+        "changedAt"
+      ]
+    },
+    "BphLineItem": {
+      "title": "BphLineItem",
+      "description": "Item penerima dan produk di dalam 1 proses BPH (mendukung banyak produk, qty, penerima, KTP/NPWP, dan tarif PPh berbeda dalam 1 event BPH).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "bphId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fiscalYear": {
+          "type": "integer"
+        },
+        "recipientType": {
+          "type": "string",
+          "enum": ["PRIBADI", "PERUSAHAAN_LEMBAGA"]
+        },
+        "recipientName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "npwp": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "ktp": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "productName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "qty": {
+          "type": "number"
+        },
+        "cogs": {
+          "type": "number"
+        },
+        "basicPrice": {
+          "type": "number"
+        },
+        "pphRate": {
+          "type": "number",
+          "enum": [2, 2.5, 5]
+        },
+        "grossUpPph": {
+          "type": "number"
+        },
+        "pphAmount": {
+          "type": "number"
+        },
+        "ppnAmount": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "bphId",
+        "fiscalYear",
+        "recipientType",
+        "recipientName",
+        "npwp",
+        "ktp",
+        "address",
+        "productName",
+        "qty",
+        "cogs",
+        "basicPrice",
+        "pphRate",
+        "grossUpPph",
+        "pphAmount",
+        "ppnAmount",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/budgetSources/{sourceId}": {
+      "schema": {
+        "$ref": "#/entities/BudgetSource"
+      },
+      "description": "Menyimpan Source Budget / Budget Approval per kuartal milik user."
+    },
+    "/users/{userId}/sourceMovements/{movementId}": {
+      "schema": {
+        "$ref": "#/entities/BudgetSourceMovement"
+      },
+      "description": "Menyimpan riwayat pergerakan immutable Source Budget (tambah, kurangi, pindah keluar/masuk)."
+    },
+    "/users/{userId}/budgets/{budgetId}": {
+      "schema": {
+        "$ref": "#/entities/BudgetEntry"
+      },
+      "description": "Menyimpan induk SP (SAP) dan induk proses BPH milik user."
+    },
+    "/users/{userId}/bphItems/{bphItemId}": {
+      "schema": {
+        "$ref": "#/entities/BphLineItem"
+      },
+      "description": "Menyimpan item penerima, produk, qty, KTP/NPWP, dan perhitungan pajak per item di dalam 1 proses BPH."
+    },
+    "/users/{userId}/quotations/{quotationId}": {
+      "schema": {
+        "$ref": "#/entities/QuotationItem"
+      },
+      "description": "Menyimpan perintilan Quotation/PO/E-Approval yang terhubung ke SP induk milik user."
+    },
+    "/users/{userId}/revisions/{revisionId}": {
+      "schema": {
+        "$ref": "#/entities/BudgetRevision"
+      },
+      "description": "Menyimpan riwayat revisi immutable untuk SP, Quotation, maupun BPH milik user."
+    }
+  }
+}

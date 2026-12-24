@@ -1,0 +1,719 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Reusable global primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isValidDate(d) {
+      return d is string && d.size() == 10 && d.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isValidStatus(status) {
+      return status in ['DRAFT', 'QUOTATION', 'PO_ISSUED', 'E_APPROVAL', 'PAID'];
+    }
+
+    function isValidPphRate(rate) {
+      return rate in [0, 2, 2.5, 5];
+    }
+
+    function isValidNonNegNumber(n) {
+      return (n is int || n is float) && n >= 0 && n <= 1000000000000;
+    }
+
+    function isValidSourceCategory(cat) {
+      return cat is string && cat.size() <= 60;
+    }
+
+    function isValidBudgetSource(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'code',
+          'fiscalYear',
+          'quarter',
+          'sourceCategory',
+          'activityName',
+          'firstPlanAmount',
+          'currentAmount',
+          'notes',
+          'revisionCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'code',
+          'fiscalYear',
+          'quarter',
+          'sourceCategory',
+          'activityName',
+          'firstPlanAmount',
+          'currentAmount',
+          'notes',
+          'revisionCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string && isValidId(data.ownerId) && data.ownerId == userId
+        && data.code is string && data.code.size() >= 1 && data.code.size() <= 60
+        && data.fiscalYear is int && data.fiscalYear >= 2020 && data.fiscalYear <= 2099
+        && data.quarter is int && data.quarter in [1, 2, 3, 4]
+        && isValidSourceCategory(data.sourceCategory)
+        && data.activityName is string && data.activityName.size() >= 1 && data.activityName.size() <= 160
+        && isValidNonNegNumber(data.firstPlanAmount)
+        && isValidNonNegNumber(data.currentAmount)
+        && data.notes is string && data.notes.size() <= 500
+        && data.revisionCount is int && data.revisionCount >= 0 && data.revisionCount <= 10000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSourceMovement(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'sourceId',
+          'fiscalYear',
+          'movementType',
+          'amount',
+          'oldAmount',
+          'newAmount',
+          'relatedSourceId',
+          'relatedSourceName',
+          'reason',
+          'changedBy',
+          'source',
+          'revisionNumber',
+          'changedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'sourceId',
+          'fiscalYear',
+          'movementType',
+          'amount',
+          'oldAmount',
+          'newAmount',
+          'relatedSourceId',
+          'relatedSourceName',
+          'reason',
+          'changedBy',
+          'source',
+          'revisionNumber',
+          'changedAt'
+        ])
+        && data.ownerId is string && isValidId(data.ownerId) && data.ownerId == userId
+        && data.sourceId is string && isValidId(data.sourceId)
+        && data.fiscalYear is int && data.fiscalYear >= 2020 && data.fiscalYear <= 2099
+        && data.movementType in ['INITIAL', 'TOP_UP', 'TOP_DOWN', 'TRANSFER_OUT', 'TRANSFER_IN']
+        && isValidNonNegNumber(data.amount)
+        && isValidNonNegNumber(data.oldAmount)
+        && isValidNonNegNumber(data.newAmount)
+        && data.relatedSourceId is string && data.relatedSourceId.size() <= 128
+        && data.relatedSourceName is string && data.relatedSourceName.size() <= 160
+        && data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 300
+        && data.changedBy is string && data.changedBy.size() >= 1 && data.changedBy.size() <= 120
+        && data.source in ['MANUAL', 'EXCEL_UPLOAD']
+        && data.revisionNumber is int && data.revisionNumber >= 0 && data.revisionNumber <= 10000
+        && data.changedAt is timestamp;
+    }
+
+    function isValidBudgetEntry(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'entryType',
+          'activityName',
+          'category',
+          'vendor',
+          'transactionDate',
+          'budgetPeriodStart',
+          'budgetPeriodEnd',
+          'fiscalYear',
+          'spNumber',
+          'spAmount',
+          'quotationNumber',
+          'quotationAmount',
+          'poNumber',
+          'poAmount',
+          'eApprovalNumber',
+          'eApprovalAmount',
+          'pphRate',
+          'pphAmount',
+          'status',
+          'notes',
+          'revisionCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'entryType',
+          'budgetSourceId',
+          'sourceCategory',
+          'activityName',
+          'category',
+          'vendor',
+          'transactionDate',
+          'budgetPeriodStart',
+          'budgetPeriodEnd',
+          'fiscalYear',
+          'spNumber',
+          'spAmount',
+          'quotationNumber',
+          'quotationAmount',
+          'poNumber',
+          'poAmount',
+          'eApprovalNumber',
+          'eApprovalAmount',
+          'pphRate',
+          'pphAmount',
+          'cogs',
+          'basicPrice',
+          'grossUpPph',
+          'ppnAmount',
+          'recipientType',
+          'recipientName',
+          'npwp',
+          'ktp',
+          'address',
+          'productName',
+          'qty',
+          'quarterNote',
+          'status',
+          'notes',
+          'revisionCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string && isValidId(data.ownerId) && data.ownerId == userId
+        && data.entryType in ['STANDARD', 'BPH']
+        && (!('budgetSourceId' in data) || (data.budgetSourceId is string && (data.budgetSourceId == '' || isValidId(data.budgetSourceId))))
+        && (!('sourceCategory' in data) || isValidSourceCategory(data.sourceCategory))
+        && data.activityName is string && data.activityName.size() >= 1 && data.activityName.size() <= 160
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 60
+        && data.vendor is string && data.vendor.size() <= 120
+        && isValidDate(data.transactionDate)
+        && isValidDate(data.budgetPeriodStart)
+        && isValidDate(data.budgetPeriodEnd)
+        && data.fiscalYear is int && data.fiscalYear >= 2020 && data.fiscalYear <= 2099
+        && data.spNumber is string && data.spNumber.size() <= 60
+        && isValidNonNegNumber(data.spAmount)
+        && data.quotationNumber is string && data.quotationNumber.size() <= 60
+        && isValidNonNegNumber(data.quotationAmount)
+        && data.poNumber is string && data.poNumber.size() <= 60
+        && isValidNonNegNumber(data.poAmount)
+        && data.eApprovalNumber is string && data.eApprovalNumber.size() <= 60
+        && isValidNonNegNumber(data.eApprovalAmount)
+        && isValidPphRate(data.pphRate)
+        && isValidNonNegNumber(data.pphAmount)
+        && (!('cogs' in data) || isValidNonNegNumber(data.cogs))
+        && (!('basicPrice' in data) || isValidNonNegNumber(data.basicPrice))
+        && (!('grossUpPph' in data) || isValidNonNegNumber(data.grossUpPph))
+        && (!('ppnAmount' in data) || isValidNonNegNumber(data.ppnAmount))
+        && (!('recipientType' in data) || data.recipientType in ['PRIBADI', 'PERUSAHAAN_LEMBAGA'])
+        && (!('recipientName' in data) || (data.recipientName is string && data.recipientName.size() <= 160))
+        && (!('npwp' in data) || (data.npwp is string && data.npwp.size() <= 40))
+        && (!('ktp' in data) || (data.ktp is string && data.ktp.size() <= 40))
+        && (!('address' in data) || (data.address is string && data.address.size() <= 300))
+        && (!('productName' in data) || (data.productName is string && data.productName.size() <= 160))
+        && (!('qty' in data) || isValidNonNegNumber(data.qty))
+        && (!('quarterNote' in data) || (data.quarterNote is string && data.quarterNote.size() <= 240))
+        && isValidStatus(data.status)
+        && data.notes is string && data.notes.size() <= 500
+        && data.revisionCount is int && data.revisionCount >= 0 && data.revisionCount <= 10000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && (
+          (data.entryType == 'STANDARD'
+            && data.quotationAmount == data.poAmount
+            && data.poAmount == data.eApprovalAmount
+            && data.pphRate == 0
+            && data.pphAmount == 0)
+          ||
+          (data.entryType == 'BPH'
+            && data.spAmount == 0
+            && data.quotationAmount == 0
+            && data.poAmount == 0
+            && data.pphRate in [0, 2, 2.5, 5])
+        );
+    }
+
+    function isValidBphLineItem(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'bphId',
+          'fiscalYear',
+          'recipientType',
+          'recipientName',
+          'npwp',
+          'ktp',
+          'address',
+          'productName',
+          'qty',
+          'cogs',
+          'basicPrice',
+          'pphRate',
+          'grossUpPph',
+          'pphAmount',
+          'ppnAmount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'bphId',
+          'fiscalYear',
+          'recipientType',
+          'recipientName',
+          'npwp',
+          'ktp',
+          'address',
+          'productName',
+          'qty',
+          'cogs',
+          'basicPrice',
+          'pphRate',
+          'grossUpPph',
+          'pphAmount',
+          'ppnAmount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string && isValidId(data.ownerId) && data.ownerId == userId
+        && data.bphId is string && isValidId(data.bphId)
+        && data.fiscalYear is int && data.fiscalYear >= 2020 && data.fiscalYear <= 2099
+        && data.recipientType in ['PRIBADI', 'PERUSAHAAN_LEMBAGA']
+        && data.recipientName is string && data.recipientName.size() >= 1 && data.recipientName.size() <= 160
+        && data.npwp is string && data.npwp.size() <= 40
+        && data.ktp is string && data.ktp.size() <= 40
+        && data.address is string && data.address.size() <= 300
+        && data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 160
+        && isValidNonNegNumber(data.qty) && data.qty >= 1
+        && isValidNonNegNumber(data.cogs)
+        && isValidNonNegNumber(data.basicPrice)
+        && data.pphRate in [2, 2.5, 5]
+        && isValidNonNegNumber(data.grossUpPph)
+        && isValidNonNegNumber(data.pphAmount)
+        && isValidNonNegNumber(data.ppnAmount)
+        && math.abs(data.grossUpPph - (data.basicPrice / (1.0 - (data.pphRate / 100.0)))) <= 2
+        && math.abs(data.pphAmount - ((data.basicPrice / (1.0 - (data.pphRate / 100.0))) - data.basicPrice)) <= 2
+        && math.abs(data.ppnAmount - (data.basicPrice * 0.11)) <= 2
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidQuotationItem(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'spId',
+          'fiscalYear',
+          'activityName',
+          'vendor',
+          'transactionDate',
+          'budgetPeriodStart',
+          'budgetPeriodEnd',
+          'quotationNumber',
+          'poNumber',
+          'eApprovalNumber',
+          'amount',
+          'status',
+          'notes',
+          'revisionCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'spId',
+          'fiscalYear',
+          'activityName',
+          'vendor',
+          'transactionDate',
+          'budgetPeriodStart',
+          'budgetPeriodEnd',
+          'quotationNumber',
+          'poNumber',
+          'eApprovalNumber',
+          'amount',
+          'status',
+          'notes',
+          'revisionCount',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string && isValidId(data.ownerId) && data.ownerId == userId
+        && data.spId is string && isValidId(data.spId)
+        && data.fiscalYear is int && data.fiscalYear >= 2020 && data.fiscalYear <= 2099
+        && data.activityName is string && data.activityName.size() >= 1 && data.activityName.size() <= 160
+        && data.vendor is string && data.vendor.size() <= 120
+        && isValidDate(data.transactionDate)
+        && isValidDate(data.budgetPeriodStart)
+        && isValidDate(data.budgetPeriodEnd)
+        && data.quotationNumber is string && data.quotationNumber.size() <= 60
+        && data.poNumber is string && data.poNumber.size() <= 60
+        && data.eApprovalNumber is string && data.eApprovalNumber.size() <= 60
+        && isValidNonNegNumber(data.amount)
+        && isValidStatus(data.status)
+        && data.notes is string && data.notes.size() <= 500
+        && data.revisionCount is int && data.revisionCount >= 0 && data.revisionCount <= 10000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBudgetRevision(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'budgetId',
+          'targetType',
+          'targetId',
+          'source',
+          'revisionNumber',
+          'changedBy',
+          'reason',
+          'syncSummary',
+          'oldActivityName',
+          'newActivityName',
+          'oldVendor',
+          'newVendor',
+          'oldPeriodEnd',
+          'newPeriodEnd',
+          'oldSpAmount',
+          'newSpAmount',
+          'oldActualAmount',
+          'newActualAmount',
+          'oldPphRate',
+          'newPphRate',
+          'oldPphAmount',
+          'newPphAmount',
+          'oldStatus',
+          'newStatus',
+          'changedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'budgetId',
+          'targetType',
+          'targetId',
+          'source',
+          'revisionNumber',
+          'changedBy',
+          'reason',
+          'syncSummary',
+          'oldActivityName',
+          'newActivityName',
+          'oldVendor',
+          'newVendor',
+          'oldPeriodEnd',
+          'newPeriodEnd',
+          'oldSpAmount',
+          'newSpAmount',
+          'oldActualAmount',
+          'newActualAmount',
+          'oldPphRate',
+          'newPphRate',
+          'oldPphAmount',
+          'newPphAmount',
+          'oldStatus',
+          'newStatus',
+          'changedAt'
+        ])
+        && data.ownerId is string && isValidId(data.ownerId) && data.ownerId == userId
+        && data.budgetId is string && isValidId(data.budgetId)
+        && data.targetType in ['SP', 'QUOTATION', 'BPH']
+        && data.targetId is string && isValidId(data.targetId)
+        && data.source in ['MANUAL', 'EXCEL_UPLOAD']
+        && data.revisionNumber is int && data.revisionNumber >= 1 && data.revisionNumber <= 10000
+        && data.changedBy is string && data.changedBy.size() >= 1 && data.changedBy.size() <= 120
+        && data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 300
+        && data.syncSummary is string && data.syncSummary.size() >= 1 && data.syncSummary.size() <= 200
+        && data.oldActivityName is string && data.oldActivityName.size() >= 1 && data.oldActivityName.size() <= 160
+        && data.newActivityName is string && data.newActivityName.size() >= 1 && data.newActivityName.size() <= 160
+        && data.oldVendor is string && data.oldVendor.size() <= 120
+        && data.newVendor is string && data.newVendor.size() <= 120
+        && data.oldPeriodEnd is string && data.oldPeriodEnd.size() <= 10
+        && data.newPeriodEnd is string && data.newPeriodEnd.size() <= 10
+        && isValidNonNegNumber(data.oldSpAmount)
+        && isValidNonNegNumber(data.newSpAmount)
+        && isValidNonNegNumber(data.oldActualAmount)
+        && isValidNonNegNumber(data.newActualAmount)
+        && isValidPphRate(data.oldPphRate)
+        && isValidPphRate(data.newPphRate)
+        && isValidNonNegNumber(data.oldPphAmount)
+        && isValidNonNegNumber(data.newPphAmount)
+        && isValidStatus(data.oldStatus)
+        && isValidStatus(data.newStatus)
+        && data.changedAt is timestamp;
+    }
+
+    match /users/{userId}/budgetSources/{sourceId} {
+      allow get: if isOwner(userId) && isValidId(sourceId);
+      allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(sourceId)
+        && isValidBudgetSource(incoming(), userId)
+        && incoming().revisionCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(sourceId)
+        && isValidBudgetSource(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().firstPlanAmount == existing().firstPlanAmount
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().revisionCount == existing().revisionCount + 1
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'code',
+          'quarter',
+          'sourceCategory',
+          'activityName',
+          'currentAmount',
+          'notes',
+          'revisionCount',
+          'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedOwner(userId) && isValidId(sourceId);
+    }
+
+    match /users/{userId}/sourceMovements/{movementId} {
+      allow get: if isOwner(userId) && isValidId(movementId);
+      allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(movementId)
+        && isValidSourceMovement(incoming(), userId)
+        && incoming().changedAt == request.time
+        && existsAfter(/databases/$(database)/documents/users/$(userId)/budgetSources/$(incoming().sourceId))
+        && getAfter(/databases/$(database)/documents/users/$(userId)/budgetSources/$(incoming().sourceId)).data.revisionCount == incoming().revisionNumber;
+
+      // Source movement logs are immutable after creation
+      allow update: if false;
+
+      // Owner cleanup on parent deletion / reset
+      allow delete: if isVerifiedOwner(userId) && isValidId(movementId);
+    }
+
+    match /users/{userId}/budgets/{budgetId} {
+      allow get: if isOwner(userId) && isValidId(budgetId);
+      allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(budgetId)
+        && isValidBudgetEntry(incoming(), userId)
+        && incoming().revisionCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(budgetId)
+        && isValidBudgetEntry(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().entryType == existing().entryType
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Revision (SP/BPH or rolled-up Quotation revision)
+          (incoming().revisionCount == existing().revisionCount + 1
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'budgetSourceId',
+              'sourceCategory',
+              'activityName',
+              'category',
+              'vendor',
+              'transactionDate',
+              'budgetPeriodStart',
+              'budgetPeriodEnd',
+              'fiscalYear',
+              'spNumber',
+              'spAmount',
+              'quotationNumber',
+              'quotationAmount',
+              'poNumber',
+              'poAmount',
+              'eApprovalNumber',
+              'eApprovalAmount',
+              'pphRate',
+              'pphAmount',
+              'cogs',
+              'basicPrice',
+              'grossUpPph',
+              'ppnAmount',
+              'recipientType',
+              'recipientName',
+              'npwp',
+              'ktp',
+              'address',
+              'productName',
+              'qty',
+              'quarterNote',
+              'status',
+              'notes',
+              'revisionCount',
+              'updatedAt'
+            ]))
+          ||
+          // Action 2: Sync totals when adding/deleting child quotation or BPH items
+          (incoming().revisionCount == existing().revisionCount
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'quotationAmount',
+              'poAmount',
+              'eApprovalAmount',
+              'cogs',
+              'basicPrice',
+              'grossUpPph',
+              'pphRate',
+              'pphAmount',
+              'ppnAmount',
+              'qty',
+              'recipientType',
+              'recipientName',
+              'npwp',
+              'ktp',
+              'address',
+              'productName',
+              'status',
+              'updatedAt'
+            ]))
+        );
+
+      allow delete: if isVerifiedOwner(userId) && isValidId(budgetId);
+    }
+
+    match /users/{userId}/bphItems/{bphItemId} {
+      allow get: if isOwner(userId) && isValidId(bphItemId);
+      allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(bphItemId)
+        && isValidBphLineItem(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/users/$(userId)/budgets/$(incoming().bphId));
+
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(bphItemId)
+        && isValidBphLineItem(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().bphId == existing().bphId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'fiscalYear',
+          'recipientType',
+          'recipientName',
+          'npwp',
+          'ktp',
+          'address',
+          'productName',
+          'qty',
+          'cogs',
+          'basicPrice',
+          'pphRate',
+          'grossUpPph',
+          'pphAmount',
+          'ppnAmount',
+          'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedOwner(userId) && isValidId(bphItemId);
+    }
+
+    match /users/{userId}/quotations/{quotationId} {
+      allow get: if isOwner(userId) && isValidId(quotationId);
+      allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(quotationId)
+        && isValidQuotationItem(incoming(), userId)
+        && incoming().revisionCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/users/$(userId)/budgets/$(incoming().spId));
+
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(quotationId)
+        && isValidQuotationItem(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().spId == existing().spId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Linked revision (increments revisionCount by +1)
+          (incoming().revisionCount == existing().revisionCount + 1
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'activityName',
+              'vendor',
+              'transactionDate',
+              'budgetPeriodStart',
+              'budgetPeriodEnd',
+              'fiscalYear',
+              'quotationNumber',
+              'poNumber',
+              'eApprovalNumber',
+              'amount',
+              'status',
+              'notes',
+              'revisionCount',
+              'updatedAt'
+            ]))
+          ||
+          // Action 2: Quick status update
+          (incoming().revisionCount == existing().revisionCount
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+
+      allow delete: if isVerifiedOwner(userId) && isValidId(quotationId);
+    }
+
+    match /users/{userId}/revisions/{revisionId} {
+      allow get: if isOwner(userId) && isValidId(revisionId);
+      allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(revisionId)
+        && isValidBudgetRevision(incoming(), userId)
+        && incoming().changedAt == request.time
+        && existsAfter(/databases/$(database)/documents/users/$(userId)/budgets/$(incoming().budgetId))
+        && getAfter(/databases/$(database)/documents/users/$(userId)/budgets/$(incoming().budgetId)).data.revisionCount == incoming().revisionNumber;
+
+      // Revision logs are immutable after creation
+      allow update: if false;
+
+      // Owner cleanup on parent deletion
+      allow delete: if isVerifiedOwner(userId) && isValidId(revisionId);
+    }
+  }
+}
