@@ -10,7 +10,6 @@ import {
   Eye,
   FileSpreadsheet,
   Lock,
-  MapPin,
   Menu,
   Plus,
   RotateCcw,
@@ -228,10 +227,12 @@ function BudgetMonitorApp() {
   const hasTrackedFirstViewRef = useRef(false);
   const geoWatchIdRef = useRef<number | null>(null);
   const geoStopTimerRef = useRef<number | null>(null);
-  const [locationOptInState, setLocationOptInState] = useState<
-    'idle' | 'requesting' | 'granted' | 'denied' | 'dismissed'
-  >('idle');
-  const [locationAccuracy, setLocationAccuracy] = useState<number | null>(null);
+  const geoRequestedRef = useRef(false);
+  const pendingGeoRef = useRef<
+    | { locationConsent: 'GRANTED'; latitude: number; longitude: number; accuracyMeters: number }
+    | { locationConsent: 'DENIED' }
+    | null
+  >(null);
 
   const isAdmin = Boolean(adminSession || user);
   const readOnly = !isAdmin;
@@ -354,6 +355,19 @@ function BudgetMonitorApp() {
         const data = (await res.json()) as { visitId?: string; visitToken?: string };
         if (data.visitId && data.visitToken) {
           visitInfoRef.current = { visitId: data.visitId, visitToken: data.visitToken };
+          // Flush any geolocation result captured before POST /api/visits completed
+          const pendingGeo = pendingGeoRef.current;
+          if (pendingGeo) {
+            pendingGeoRef.current = null;
+            await fetch(`/api/visits/${encodeURIComponent(data.visitId)}`, {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                visitToken: data.visitToken,
+                ...pendingGeo,
+              }),
+            }).catch(() => {});
+          }
           // Flush any navigation events that occurred before POST /api/visits completed
           const queued = pendingPageEventsRef.current.splice(0);
           for (const ev of queued) {
@@ -375,6 +389,93 @@ function BudgetMonitorApp() {
     return () => {
       cancelled = true;
     };
+  }, []);
+
+  // Trigger browser native geolocation permission immediately on entry without an in-app prompt banner
+  useEffect(() => {
+    if (geoRequestedRef.current) return;
+    geoRequestedRef.current = true;
+
+    const sendGeoUpdate = async (
+      payload:
+        | { locationConsent: 'GRANTED'; latitude: number; longitude: number; accuracyMeters: number }
+        | { locationConsent: 'DENIED' }
+    ) => {
+      const info = visitInfoRef.current;
+      if (!info) {
+        if (
+          payload.locationConsent === 'GRANTED' ||
+          !pendingGeoRef.current ||
+          pendingGeoRef.current.locationConsent !== 'GRANTED'
+        ) {
+          pendingGeoRef.current = payload;
+        }
+        return;
+      }
+      try {
+        await fetch(`/api/visits/${encodeURIComponent(info.visitId)}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            visitToken: info.visitToken,
+            ...payload,
+          }),
+        });
+      } catch {
+        // Ignore network error
+      }
+    };
+
+    const clearWatch = () => {
+      if (geoWatchIdRef.current !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
+        navigator.geolocation.clearWatch(geoWatchIdRef.current);
+        geoWatchIdRef.current = null;
+      }
+      if (geoStopTimerRef.current !== null) {
+        window.clearTimeout(geoStopTimerRef.current);
+        geoStopTimerRef.current = null;
+      }
+    };
+
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      void sendGeoUpdate({ locationConsent: 'DENIED' });
+      return;
+    }
+
+    let bestAcc = Number.POSITIVE_INFINITY;
+    let receivedAnyFix = false;
+
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        const acc = Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : 9999;
+        receivedAnyFix = true;
+        if (acc <= bestAcc) {
+          bestAcc = acc;
+          void sendGeoUpdate({
+            locationConsent: 'GRANTED',
+            latitude: pos.coords.latitude,
+            longitude: pos.coords.longitude,
+            accuracyMeters: acc,
+          });
+        }
+        // Target precision achieved (<= 5m) — stop GPS sampling immediately
+        if (acc <= 5) {
+          clearWatch();
+        }
+      },
+      () => {
+        clearWatch();
+        if (receivedAnyFix) return;
+        void sendGeoUpdate({ locationConsent: 'DENIED' });
+      },
+      { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 }
+    );
+
+    geoWatchIdRef.current = watchId;
+    // Cap active GPS refinement window to 18s to conserve battery while allowing GPS lock
+    geoStopTimerRef.current = window.setTimeout(() => {
+      clearWatch();
+    }, 18000);
   }, []);
 
   // Track which tabs/pages the visitor opens during this session & close any open drilldown drawer
@@ -544,96 +645,6 @@ function BudgetMonitorApp() {
       }).catch(() => {});
     }
     showToast('success', 'Keluar dari Mode Admin. Beralih ke Mode Lihat (Non-Admin).');
-  };
-
-  const stopGeoWatch = () => {
-    if (geoWatchIdRef.current !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
-      navigator.geolocation.clearWatch(geoWatchIdRef.current);
-      geoWatchIdRef.current = null;
-    }
-    if (geoStopTimerRef.current !== null) {
-      window.clearTimeout(geoStopTimerRef.current);
-      geoStopTimerRef.current = null;
-    }
-  };
-
-  const handleRequestAccurateLocation = () => {
-    if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      setLocationOptInState('denied');
-      return;
-    }
-    stopGeoWatch();
-    setLocationOptInState('requesting');
-    setLocationAccuracy(null);
-
-    let bestAcc = Number.POSITIVE_INFINITY;
-    let receivedAnyFix = false;
-
-    const submitCoords = async (lat: number, lng: number, acc: number) => {
-      const info = visitInfoRef.current;
-      if (!info) return;
-      try {
-        await fetch(`/api/visits/${encodeURIComponent(info.visitId)}`, {
-          method: 'PATCH',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(adminSession?.token ? { Authorization: `Bearer ${adminSession.token}` } : {}),
-          },
-          body: JSON.stringify({
-            visitToken: info.visitToken,
-            locationConsent: 'GRANTED',
-            latitude: lat,
-            longitude: lng,
-            accuracyMeters: acc,
-          }),
-        });
-      } catch {
-        // Ignore network error
-      }
-    };
-
-    const watchId = navigator.geolocation.watchPosition(
-      (pos) => {
-        const acc = Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : 9999;
-        receivedAnyFix = true;
-        setLocationOptInState('granted');
-        if (acc <= bestAcc) {
-          bestAcc = acc;
-          setLocationAccuracy(Math.round(acc * 10) / 10);
-          void submitCoords(pos.coords.latitude, pos.coords.longitude, acc);
-        }
-        // Target precision achieved (<= 5m) — stop GPS sampling immediately
-        if (acc <= 5) {
-          stopGeoWatch();
-        }
-      },
-      async () => {
-        stopGeoWatch();
-        if (receivedAnyFix) return;
-        setLocationOptInState('denied');
-        const info = visitInfoRef.current;
-        if (!info) return;
-        try {
-          await fetch(`/api/visits/${encodeURIComponent(info.visitId)}`, {
-            method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              visitToken: info.visitToken,
-              locationConsent: 'DENIED',
-            }),
-          });
-        } catch {
-          // Ignore network error
-        }
-      },
-      { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 }
-    );
-
-    geoWatchIdRef.current = watchId;
-    // Cap active GPS refinement window to 18s to conserve battery while allowing GPS lock
-    geoStopTimerRef.current = window.setTimeout(() => {
-      stopGeoWatch();
-    }, 18000);
   };
 
   const handleSignIn = async () => {
@@ -2348,66 +2359,6 @@ function BudgetMonitorApp() {
               fiscalYear={fiscalYear}
               onOpenHistory={(entry) => setHistoryEntry(entry)}
             />
-          )}
-
-          {/* Transparent, Optional High-Accuracy GPS Location Permission Notice */}
-          {(locationOptInState === 'idle' ||
-            locationOptInState === 'requesting' ||
-            locationOptInState === 'granted') && (
-            <div className="pt-2">
-              <div className="rounded-xl border border-[#DCE3EC] bg-white px-4 py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs text-[#475569]">
-                <div className="flex items-center gap-2">
-                  <MapPin
-                    className={`w-4 h-4 shrink-0 ${
-                      locationOptInState === 'granted' ? 'text-[#0D9488]' : 'text-[#0041C0]'
-                    }`}
-                  />
-                  {locationOptInState === 'requesting' ? (
-                    <span className="font-medium text-[#1D4ED8]">
-                      Menyempurnakan akurasi GPS (target 2–5 meter jika perangkat mendukung)...
-                    </span>
-                  ) : locationOptInState === 'granted' ? (
-                    <span className="font-medium text-[#0F766E]">
-                      Lokasi GPS aktif
-                      {locationAccuracy !== null ? ` (akurasi ±${locationAccuracy} m)` : ''} · Tercatat untuk statistik Panel Admin.
-                    </span>
-                  ) : (
-                    <span>
-                      Opsional: Bagikan lokasi GPS akurat (latitude/longitude) untuk statistik kunjungan Panel Admin.
-                    </span>
-                  )}
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  {locationOptInState === 'idle' && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={handleRequestAccurateLocation}
-                        className="px-3 py-1.5 font-bold text-[#0041C0] bg-[#EEF4FF] border border-[#B8D0FF] hover:bg-[#DBEAFE] rounded-lg cursor-pointer whitespace-nowrap"
-                      >
-                        Izinkan GPS Akurat
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setLocationOptInState('dismissed')}
-                        className="px-2.5 py-1.5 font-semibold text-[#64748B] hover:text-[#0F172A] rounded-lg cursor-pointer whitespace-nowrap"
-                      >
-                        Lewati
-                      </button>
-                    </>
-                  )}
-                  {locationOptInState === 'granted' && (
-                    <button
-                      type="button"
-                      onClick={() => setLocationOptInState('dismissed')}
-                      className="px-2.5 py-1 font-semibold text-[#64748B] hover:text-[#0F172A] rounded-lg cursor-pointer whitespace-nowrap"
-                    >
-                      Tutup
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
           )}
         </main>
       </div>
